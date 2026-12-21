@@ -1,0 +1,47 @@
+[project]
+name = "twiggy-genie"
+version = "0.1.0"
+description = "Order food from any AI assistant over MCP — Commerce API, MCP server, and the Genie agent."
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+
+dependencies = [
+    # web + validation
+    "fastapi>=0.168,<0.169",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.7,<3",
+    "uvicorn[standard]>=0.34,<0.40",
+    # MCP server — decision D1: standalone fastmcp v4, the version Vercel documents
+    "fastmcp>=4.2.10,<5",
+    # database
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "asyncpg>=0.32,<0.33",
+    "alembic>=1.20,<2",
+    # agent
+    "google-genai>=3.12,<4",
+    "httpx>=0.28,<0.29",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<9",
+    "pytest-asyncio>=0.25,<2",
+    "ruff>=0.9,<1",
+    "aiosqlite>=0.20,<0.22",
+]
+
+# Vercel serves the FastAPI instance named `app` from this module.
+[tool.vercel]
+entrypoint = "app.main:app"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
