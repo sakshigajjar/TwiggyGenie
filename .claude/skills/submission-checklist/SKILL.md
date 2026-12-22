@@ -65,8 +65,14 @@ npx @modelcontextprotocol/inspector@latest --cli $BASE/mcp --transport http \
 - [ ] Commits spread across 21–27 Dec, not one dump
 - [ ] `.env.example` only; **no secrets anywhere in history**:
 ```bash
-git log -p --all | grep -nEi 'sk-|api[_-]?key|postgres://|postgresql://|AIza|gsk_' | head
+python scripts/scan_secrets.py          # exit 0 and "clean: ..." is the pass
+python scripts/scan_secrets.py --staged # before any commit
 ```
+Do not substitute a bare `grep` for key names. The naive version fires on the
+word "ask-vs-act" (it contains `sk-`), on the empty placeholders in
+`.env.example`, and on its own pattern written down in this file — and a
+scanner that cries wolf is one you stop reading. `scan_secrets.py` matches
+secret-shaped **values**, not key names.
 - [ ] `.gitignore` covers `.env`, `.env.local`, `.venv`, `__pycache__`, `node_modules`, `.vercel`
 
 ## 5. Docs
