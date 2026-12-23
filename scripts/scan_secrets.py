@@ -46,8 +46,17 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # Values that look like secrets but are deliberate placeholders in .env.example.
 PLACEHOLDERS = {
-    "password", "passwd", "user", "username", "changeme", "your_key_here",
-    "xxxxxxxxxxxxxxxx", "replace_me", "none", "null", "example",
+    "password",
+    "passwd",
+    "user",
+    "username",
+    "changeme",
+    "your_key_here",
+    "xxxxxxxxxxxxxxxx",
+    "replace_me",
+    "none",
+    "null",
+    "example",
 }
 
 
@@ -82,7 +91,9 @@ def scan(text: str) -> list[tuple[str, str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--staged", action="store_true", help="scan staged changes instead of all history")
+    parser.add_argument(
+        "--staged", action="store_true", help="scan staged changes instead of all history"
+    )
     args = parser.parse_args()
 
     diff = git("diff", "--cached") if args.staged else git("log", "-p", "--all")

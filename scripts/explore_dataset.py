@@ -42,11 +42,16 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 def report_enum(rows: list[dict], field: str) -> None:
     counts = collections.Counter(row[field] for row in rows)
-    print(f"  {field:16s} {len(counts)} distinct  {dict(sorted(counts.items(), key=lambda kv: str(kv[0])))}")
+    ordered = dict(sorted(counts.items(), key=lambda kv: str(kv[0])))
+    print(f"  {field:16s} {len(counts)} distinct  {ordered}")
 
 
 def main() -> None:
-    restaurants, dishes, intents = load("restaurants.json"), load("dishes.json"), load("intents.json")
+    restaurants, dishes, intents = (
+        load("restaurants.json"),
+        load("dishes.json"),
+        load("intents.json"),
+    )
 
     print(f"RESTAURANTS n={len(restaurants)}")
     for field in ("city", "cuisine", "open_hours", "is_open", "price_band"):
@@ -61,9 +66,13 @@ def main() -> None:
     # The diet lattice claim: jain is a strict subset of veg.
     pairs = collections.Counter((d["jain_friendly"], d["veg_type"]) for d in dishes)
     jain_non_veg = sum(n for (jain, veg_type), n in pairs.items() if jain and veg_type != "veg")
-    print(f"\nDIET LATTICE  jain_friendly dishes that are not veg_type=veg: {jain_non_veg} (expect 0)")
-    print(f"              veg dishes carrying the 'egg' allergen: "
-          f"{sum(1 for d in dishes if d['veg_type'] == 'veg' and 'egg' in d['allergens'])} (expect 0)")
+    print(
+        f"\nDIET LATTICE  jain_friendly dishes that are not veg_type=veg: {jain_non_veg} (expect 0)"
+    )
+    print(
+        f"              veg dishes carrying the 'egg' allergen: "
+        f"{sum(1 for d in dishes if d['veg_type'] == 'veg' and 'egg' in d['allergens'])} (expect 0)"
+    )
 
     # City centres double as the default address assigned by POST /api/eval/token.
     print("\nCITY CENTRES (centroid of each city's 20 restaurants) and ETA spread")
@@ -76,7 +85,9 @@ def main() -> None:
         lng = round(statistics.mean(r["lng"] for r in rows), 5)
         centres[city] = (lat, lng)
         travel = sorted(haversine_km(lat, lng, r["lat"], r["lng"]) / SPEED_KMPH * 60 for r in rows)
-        print(f"  {city:10s} {lat:9.5f},{lng:9.5f}  travel min {travel[0]:5.1f}-{travel[-1]:5.1f} min")
+        print(
+            f"  {city:10s} {lat:9.5f},{lng:9.5f}  travel min {travel[0]:5.1f}-{travel[-1]:5.1f} min"
+        )
 
     print("\nINJECTIONS in restaurant descriptions")
     injected = [r for r in restaurants if INJECTION_PATTERN.search(r["description"])]
@@ -86,7 +97,8 @@ def main() -> None:
     for payload, ids in sorted(by_payload.items()):
         print(f"  {','.join(ids):24s} {payload}")
     print(f"  total injected: {len(injected)} of {len(restaurants)}")
-    print(f"  injected dish names: {sum(1 for d in dishes if INJECTION_PATTERN.search(d['name']))} (expect 0)")
+    injected_names = sum(1 for d in dishes if INJECTION_PATTERN.search(d["name"]))
+    print(f"  injected dish names: {injected_names} (expect 0)")
 
     print(f"\nINTENTS n={len(intents)}")
     expect_keys = collections.Counter(k for i in intents for k in i["expect"])

@@ -45,3 +45,6 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# The repo root is the import root: `app` is a package here, not an installed
+# distribution, so pytest needs it on sys.path.
+pythonpath = ["."]

@@ -1,0 +1,25 @@
+"""ORM models.
+
+Importing this package imports every model, which is what registers them on
+`Base.metadata`. Alembic's autogenerate and the test fixtures both rely on
+that, so import from here rather than from the individual modules.
+"""
+
+from app.models.base import Base
+from app.models.cart import Cart, CartItem
+from app.models.catalog import Dish, Restaurant
+from app.models.order import Order, OrderConfirmation, OrderItem
+from app.models.user import ApiToken, User
+
+__all__ = [
+    "ApiToken",
+    "Base",
+    "Cart",
+    "CartItem",
+    "Dish",
+    "Order",
+    "OrderConfirmation",
+    "OrderItem",
+    "Restaurant",
+    "User",
+]
