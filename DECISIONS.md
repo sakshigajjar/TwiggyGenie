@@ -184,6 +184,70 @@ unit-tested (it drives the displayed "open until" string), it just doesn't gate
 ordering. The 9 `is_open: false` restaurants — R013, R026, R039, R052, R065,
 R078, R091, R104, R117 — are the ones that refuse.
 
+## D6 — Deployment topology: one Vercel project
+
+**Decided 22 Dec: B — a single Vercel project. FastAPI serves the built React
+app alongside the API and `/mcp`.**
+
+Vercel runs a FastAPI app as one function handling every path, so `/mcp`,
+`/api/...` and the Genie UI all live behind one deployment and one URL. The
+frontend is promoted to the CDN at build time via
+`app.frontend("/", directory="frontend/dist")`.
+
+**Why B.** One URL is one thing that can be down, one thing to keep alive until
+31 Jan, and one thing to paste into a submission form. It also removes CORS
+between the Genie UI and the API entirely, because they share an origin — and
+browser CORS failures are the classic way a demo dies in front of an audience.
+
+**Rejected — A, two projects (backend + frontend).** Cleaner separation, and
+frontend redeploys wouldn't touch `/mcp`. But it doubles the things that must
+stay up and be un-protected in incognito, and it puts a CORS config between my
+UI and my API for no benefit a grader can see.
+
+**What I'm accepting:** the React build is coupled to the Python deploy, so a
+broken frontend build blocks an API deploy. Mitigated by keeping the UI
+trivial — it's a chat box — and by the fact that `/mcp` and `/api` are what
+carry the points. Note that Vercel keeps static files in the function rather
+than on the CDN when top-level middleware is present, so I'll avoid adding
+global FastAPI middleware unless there's a reason.
+
+## D9 — Database host: Neon
+
+**Decided 22 Dec: Neon, free plan, pooled endpoint.**
+
+The brief allowed Neon or Supabase. The deciding factor is what happens when
+nobody touches the project, because the live link has to work in incognito on
+an unknown day before 31 Jan.
+
+**Supabase free pauses a project after 7 days of low activity, and resuming it
+needs a manual click in the dashboard.** Submission is 27 Dec; a grader could
+open the link on 8 Jan after a quiet week, find it dead, and I'd never know.
+That is a direct hit on the 50% that is the live product, caused by doing
+nothing wrong.
+
+**Neon never pauses projects for inactivity on any plan.** Compute scales to
+zero after 5 minutes idle and resumes automatically in a few hundred
+milliseconds on the next query. No intervention. The only suspend risk is
+burning the 100 CU-hours/month allowance, which a demo project won't approach.
+
+Supabase's real advantage is bundled auth and storage — and I use neither. I'm
+issuing my own opaque tokens (D2) and storing no files. So it would be paying a
+pause risk for features that aren't in the design.
+
+**Connection setup:** the pooled endpoint (hostname contains `-pooler`,
+PgBouncer in transaction mode) with `NullPool` and
+`prepared_statement_cache_size=0`. PgBouncer in transaction mode cannot handle
+asyncpg's prepared-statement cache, and the failure mode is an intermittent
+`DuplicatePreparedStatementError` under concurrency — exactly the kind of bug
+that only shows up when a grader is watching. Alembic uses the direct
+(non-pooled) URL.
+
+**What I'm accepting:** Neon's ~500ms resume stacks on Vercel's Python cold
+start for a grader's first request. Measured on Day 2. I am deliberately *not*
+adding a keep-alive ping: holding compute warm would cost roughly 186 CU-hours
+a month against a 100 CU-hour allowance, which causes the very suspension it
+was meant to prevent.
+
 ---
 
 ## OPEN — still to decide
@@ -198,16 +262,6 @@ within 30 minutes, and in Bengaluru the number of qualifying dishes is 5 at
 **My leaning: 22 km/h**, a defensible real-world two-wheeler average, accepting
 that intent #1 has a narrow candidate set. Tuning the constant to make an eval
 pass is exactly the kind of thing I'd rather not have to defend out loud.
-
-### D6 — Deployment topology
-
-| option | pros | cons |
-|---|---|---|
-| **A. Two Vercel projects — FastAPI backend, React frontend** | clean separation; frontend redeploys don't touch `/mcp` | two URLs, CORS to configure |
-| **B. One project: FastAPI serves the built React app** via `app.frontend("/", directory="frontend/dist")` | one URL, no CORS, one thing to keep alive till 31 Jan | frontend build coupled to the Python deploy; static files behind a Python function |
-
-**My leaning: B** — one URL is one thing that can be down, and `/mcp` and the
-Genie UI sharing an origin removes a whole class of demo-day failure.
 
 ### D7 — Agent loop: ask-vs-act policy
 

@@ -32,7 +32,8 @@ and 4 together are 35 points on one codepath — they get the most care.
 
 - [ ] Close the open decisions in `DECISIONS.md` (blocking — 15 min of answers)
 - [ ] `pyproject.toml` + `uv` lock, `.python-version`, `.gitignore`, `.env.example`
-- [ ] Neon/Supabase project created, pooled connection string in `.env`
+- [ ] Neon project created (D9), pooled `-pooler` connection string in `.env`,
+      direct URL for Alembic
 - [ ] SQLAlchemy models: `users`, `tokens`, `restaurants`, `dishes`, `carts`,
       `cart_items`, `orders`, `order_items`, `order_confirmations`
 - [ ] Alembic initial migration, applied
@@ -57,7 +58,7 @@ changes nothing. Committed in 3–4 small commits.
 - [ ] ETA service: haversine + `SPEED_KMPH`, unit-tested against hand calculations
 - [ ] Order lifecycle + time-derived simulator, `GET /api/orders/{id}`
 - [ ] Closed-restaurant refusal
-- [ ] **Deploy to Vercel production. Deployment Protection OFF.**
+- [ ] **Deploy to Vercel production — one project (D6). Deployment Protection OFF.**
 - [ ] `contract-verifier` run against the live URL
 
 **Done means:** from an incognito browser, `POST /api/eval/token` on the
@@ -189,7 +190,8 @@ checks · a working incognito link · the README results table.
 | risk | when it bites | mitigation |
 |---|---|---|
 | Vercel Python cold start on `/mcp` | grader's first request times out | measure on Day 2; if p95 cold start > 5s, move the backend to Render and keep Vercel for the frontend |
-| Neon free tier idles the database | Sunday night, or in January | use the pooled endpoint, `NullPool`, `statement_cache_size=0`; verify the plan does not auto-suspend before 31 Jan |
+| Neon scale-to-zero adds ~500ms to a cold first query | grader's first request in January | stacks with the Vercel cold start; measure both on Day 2. Do **not** add a keep-alive ping — it would burn ~186 CU-hours against a 100 CU-hour allowance and cause a real suspension |
+| asyncpg prepared-statement cache vs PgBouncer | intermittently, under concurrency | pooled endpoint + `NullPool` + `prepared_statement_cache_size=0`; Alembic uses the direct URL |
 | MCP SDK version churn | any day | pin exact versions in `uv.lock`, never float |
 | LLM free-tier rate limits during a 40-intent eval | Day 6 | run evals with concurrency 2 and a retry/backoff; budget 25 minutes for a full run |
 | Losing a day to the UI | Day 5 | timebox to 4h, fall back to an unstyled chat box |
