@@ -108,7 +108,7 @@ order_confirmations
   id                          uuid primary key      -- the confirmation_id
   user_id                     fk -> users
   cart_fingerprint            char(64)              -- sha256
-  subtotal_paise              bigint
+  subtotal                    int                   -- whole rupees
   requires_high_value_confirm boolean
   expires_at                  timestamptz           -- created_at + 5 minutes
   consumed_at                 timestamptz null
@@ -125,7 +125,7 @@ order_confirmations
   UPDATE order_confirmations
      SET consumed_at = now()
    WHERE id = :cid AND user_id = :uid AND consumed_at IS NULL AND expires_at > now()
-  RETURNING id, cart_fingerprint, subtotal_paise, requires_high_value_confirm;
+  RETURNING id, cart_fingerprint, subtotal, requires_high_value_confirm;
   ```
   Zero rows returned means refuse. One statement decides valid, unexpired,
   unconsumed and belongs-to-caller, and it is atomic, so two concurrent
