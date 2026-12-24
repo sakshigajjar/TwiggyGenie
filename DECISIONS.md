@@ -250,18 +250,151 @@ was meant to prevent.
 
 ---
 
+## D5 / D16 — ETA: 18 km/h plus a 5-minute handoff
+
+**Decided 24 Dec.** D5 is superseded by D16, which came out of the comparison
+with the external tech spec.
+
+```
+travel_min  = round(haversine_km / 18.0 * 60) + 5
+eta_minutes = max(prep_minutes across cart items) + travel_min
+```
+
+**Why.** 18 km/h is a more honest Indian-city average than the 22 I first
+proposed, and the 5-minute handoff is real: a rider waits at the counter and
+then finds the door. An independent spec for this brief landed on the same
+numbers, which is decent evidence they read as plausible rather than tuned.
+
+**What it costs, stated plainly.** Travel becomes 10-46 min (median 26) and
+total ETA 20-76 min (median 44). Intent #1 asks for delivery inside 30 minutes
+in Bengaluru, and the qualifying set drops from 8 dishes at 22 km/h to **2** at
+18+5. It is still satisfiable, but it is now the likeliest eval failure, and I
+would rather report that honestly than tune a physical constant until a test
+goes green.
+
+**Rejected:** keeping 22 km/h with no handoff. Easier on the evals, less
+defensible out loud.
+
+## D10 — Order lifecycle: lazy materialisation
+
+**Decided 24 Dec: option D.**
+
+No scheduler exists, and that is forced rather than chosen: `pg_cron` runs on
+Neon only while the compute is awake and the Free plan cannot disable
+scale-to-zero, while Vercel Schedules fire at most every 15 minutes on Hobby.
+Neither can drive a five-state lifecycle.
+
+So status is a pure function of elapsed time, and reads materialise it:
+
+```
+order_events(order_id, status, occurred_at, recorded_at)
+PRIMARY KEY (order_id, status)
+```
+
+`status_at(order, now)` computes which transitions should already have
+happened; `track_order` inserts any that are missing, with their **exact
+derived `occurred_at`** rather than the observation time, via
+`ON CONFLICT DO NOTHING`. Current status is the latest event, or `CANCELLED`
+when `cancelled_at` is set.
+
+**Why this over the alternatives.** A cron job can only ever record "I noticed
+this at 10:31"; this records "this happened at 10:27", because the timestamp is
+computed. It is self-healing — a gap in reads cannot desync anything, since the
+next read backfills. And it gives G3 live tracking a real event stream for free.
+
+**Rejected — a plain derived function with no table (option A):** simplest, but
+no audit trail and nothing queryable. **Rejected — a SQL view (option E):** ten
+lines and genuinely tempting, but thresholds move into a migration and a
+fake-clock test gets harder. **Rejected — pg_cron / Vercel Schedules:** broken
+on our free tiers, as above.
+
+Stage durations, divided by `SIM_SPEED`:
+`PLACED → ACCEPTED` 30s · `→ PREPARING` 45s · `→ OUT_FOR_DELIVERY`
+max prep_minutes · `→ DELIVERED` travel_min.
+
+**Accepted cost:** a read performs a write. The primary key makes it
+idempotent, and concurrent `track_order` calls cannot double-insert.
+
+## D11 — A ninth tool: `remove_from_cart`, and `add_to_cart(mode)`
+
+**Decided 24 Dec: yes.**
+
+M4 names "swap the paneer for something less spicy" as a requirement, and our
+eight tools had no way to remove anything — so that requirement was
+unimplementable. The contract fixes the *names* of eight tools that must exist;
+it does not forbid a ninth.
+
+`add_to_cart` also gains `mode: "add" | "set"`. "Make it two" means set the
+quantity to two, not add two more. Without that, the single most-repeated
+multi-turn phrase in the intents is ambiguous.
+
+**Accepted cost:** `tools/list` returns nine names. The contract test asserts
+the eight required ones are present and correctly spelled, not that the list is
+exactly eight.
+
+## D12 — `SIM_SPEED`, default 60
+
+**Decided 24 Dec.** One simulated minute per real second, so a full order
+reaches DELIVERED in about 90 seconds. `SIM_SPEED=1` gives real time.
+
+Nobody is going to watch a 44-minute delivery during a demo or a 40-intent eval
+run. Putting the compression in an env var rather than in the stage constants
+keeps it visible and honest — the lifecycle is real, the clock is scaled.
+
+## D13 — Eval tokens last 7 days
+
+**Decided 24 Dec.**
+
+Submission is 27 Dec and the link has to work until 31 Jan. A token that
+expires in 24 hours would return 401 during grading, which looks exactly like a
+broken MCP server. Seven days plus per-IP rate limiting on the endpoint.
+
+## D14 — Cancel allowed in PLACED and ACCEPTED only
+
+**Decided 24 Dec.** Tightened from my original PLACED/ACCEPTED/PREPARING.
+
+Once a kitchen has started cooking, a real delivery app stops letting you
+cancel. Refusing earlier is the more defensible behaviour and gives
+`NOT_CANCELLABLE` a reason I can say out loud. The response names the current
+status so the caller understands why.
+
+## D15 — Confirmation TTL stays at 5 minutes
+
+**Decided 24 Dec.** The external spec uses 10; I am keeping 5.
+
+Five minutes is long enough for a human conversation and halves the window in
+which a leaked or replayed id is worth anything. Nothing in the intents needs
+longer. When a "yes" arrives against an expired confirmation, the correct
+behaviour is to re-preview and ask again — never to silently extend.
+
+## D17 — Delivery fee: charged, but outside the budget checks
+
+**Decided 24 Dec.** Fee kept, budget checks run on the **subtotal**.
+
+```
+delivery_fee = 0 if subtotal >= 499 else round(20 + 8 * distance_km)
+total        = subtotal + delivery_fee
+```
+
+**Why budget checks use the subtotal, against the obvious reading.** I measured
+it. The median distance from a city centre is 6.4 km, so the fee is ₹71 on
+anything under ₹499. Counting that toward `max_total` makes "a dessert under
+₹150" — intents 13, 20, 27 and 34 — return **zero** qualifying dishes in every
+city, down from 36 in Bengaluru and 22 in Delhi. Four intents would fail by
+construction, because of a fee the brief never asked for.
+
+So the fee is computed, stored on the order and shown in `view_cart` and
+`preview_order`, and the ₹2000 ceiling and every `max_total` compare against
+the subtotal. The breakdown is always visible, so nothing is hidden.
+
+**Rejected — no fee at all.** Simpler, and it makes the question disappear, but
+a delivery app with no delivery fee is less complete. **Rejected — fee inside
+the budget check.** The conservative-sounding option that silently fails 10% of
+the eval set.
+
+---
+
 ## OPEN — still to decide
-
-### D5 — ETA speed constant
-
-`SPEED_KMPH = 22` gives travel times of 15–33 min from a city centre and total
-ETAs of 14–63 min (median 35). It is load-bearing: intent #1 asks for delivery
-within 30 minutes, and in Bengaluru the number of qualifying dishes is 5 at
-18 km/h, 8 at 22, 13 at 25, 19 at 30.
-
-**My leaning: 22 km/h**, a defensible real-world two-wheeler average, accepting
-that intent #1 has a narrow candidate set. Tuning the constant to make an eval
-pass is exactly the kind of thing I'd rather not have to defend out loud.
 
 ### D7 — Agent loop: ask-vs-act policy
 
