@@ -12,8 +12,11 @@ the Genie build will be served from here.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.api import auth as auth_router
 from app.api import commerce as commerce_router
@@ -23,6 +26,7 @@ from app.config import get_settings
 from app.mcp_server.server import mcp_app
 
 settings = get_settings()
+UI_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 
 app = FastAPI(
     title="Twiggy Genie",
@@ -48,6 +52,18 @@ app.include_router(eval_router.router)
 app.include_router(auth_router.router)
 app.include_router(commerce_router.router)
 app.include_router(genie_router.router)
+
+
+@app.get("/", include_in_schema=False)
+async def genie_ui() -> FileResponse:
+    """Serve the Genie chat UI.
+
+    A plain file rather than Vercel's `public/` directory or `app.frontend()`:
+    both promote assets to the CDN, and Vercel disables that promotion
+    whenever an app has top-level middleware — which this one does, for CORS.
+    One route is simpler than fighting that.
+    """
+    return FileResponse(UI_FILE)
 
 
 @app.get("/healthz", tags=["ops"], summary="Liveness probe")
