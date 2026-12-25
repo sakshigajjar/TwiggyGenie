@@ -168,3 +168,51 @@ def test_a_decision_always_explains_itself():
         decision = decide("something nice", cart_is_empty=True, consecutive_ambiguous_turns=turns)
         assert decision.reason, f"no reason given at turn {turns}"
         assert decision.ambiguity is not Ambiguity.NONE
+
+
+# --- stated budgets ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("order something spicy under 300 that arrives in 30 minutes", 300),
+        ("a dessert under 150", 150),
+        ("a vegetarian dinner without dairy under 350", 350),
+        ("something below Rs 250", 250),
+        ("max 400 please", 400),
+        ("within ₹500", 500),
+        ("budget of 600", 600),
+        ("Rs 200 or less", 200),
+    ],
+)
+def test_a_stated_budget_is_extracted(text, expected):
+    from app.agent.policy import extract_budget
+
+    assert extract_budget(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "chicken biryani for two",  # a quantity, not a budget
+        "order 10 paneer biryanis for the office",
+        "make it two",
+        "I want prawn curry",
+        "get me a light jain lunch",
+    ],
+)
+def test_a_quantity_is_not_mistaken_for_a_budget(text):
+    from app.agent.policy import extract_budget
+
+    assert extract_budget(text) is None
+
+
+def test_the_minutes_in_intent_one_are_not_read_as_a_budget():
+    """ "under 300 that arrives in 30 minutes" has two numbers. Only one is money."""
+    from app.agent.policy import extract_budget
+
+    assert (
+        extract_budget("order something spicy under 300 that arrives in 30 minutes, no peanuts")
+        == 300
+    )

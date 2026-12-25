@@ -307,3 +307,43 @@ async def test_an_affirmative_never_blocks_the_order(agent_env, text):
     agent.provider = provider
     result = await agent.run_turn(text, cart_is_empty=False)
     assert result.trace[0].blocked_by_policy is False
+
+
+# --- stated budgets are injected, not trusted to the model ------------------
+
+
+async def test_a_stated_budget_reaches_preview_order_even_if_the_model_forgets(agent_env):
+    """An eval run ordered a Rs 296 dessert against "under 150" because the
+    model did not pass max_subtotal. The loop now supplies it."""
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("preview_order", {})]),
+        Completion(text="Here is your cart."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("a dessert under 150", cart_is_empty=True)
+
+    assert result.trace[0].arguments.get("max_subtotal") == 150
+
+
+async def test_the_budget_sticks_across_turns(agent_env):
+    """A later "yes" must not cancel "under 300"."""
+    agent = GenieAgent(agent_env, ScriptedProvider(Completion(text="Which one?")))
+    await agent.run_turn("something spicy under 300", cart_is_empty=True)
+    assert agent.stated_budget == 300
+
+    agent.provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("preview_order", {})]),
+        Completion(text="Confirming."),
+    )
+    result = await agent.run_turn("yes go ahead", cart_is_empty=False)
+    assert result.trace[0].arguments.get("max_subtotal") == 300
+
+
+async def test_a_budget_the_model_passes_itself_is_respected(agent_env):
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("preview_order", {"max_subtotal": 120})]),
+        Completion(text="Done."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("a dessert under 150", cart_is_empty=True)
+    assert result.trace[0].arguments["max_subtotal"] == 120, "the model's value wins"

@@ -177,6 +177,34 @@ def decide(
     )
 
 
+#: "under 300", "below Rs 350", "max 150", "within 200", "400 or less".
+#: Deliberately does not match "for two" or "10 biryanis" — a quantity is not
+#: a budget.
+_BUDGET = re.compile(
+    r"(?:under|below|less than|at most|max(?:imum)?|within|upto|up to|budget of)"
+    r"\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})"
+    r"|(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:or less|or under|max)",
+    re.IGNORECASE,
+)
+
+
+def extract_budget(text: str) -> int | None:
+    """A spending limit the user stated in words, or None.
+
+    This exists because the prompt asking the model to pass `max_subtotal`
+    was not enough: an eval run ordered a Rs 296 dessert against "under 150".
+    Spotting the number is easy and the model mostly does it; *reliably*
+    passing it is not, so the loop extracts it here and injects it whether
+    the model remembered or not. Same shape as the ask-vs-act gate — the
+    prompt asks, the code guarantees.
+    """
+    match = _BUDGET.search(text or "")
+    if not match:
+        return None
+    value = match.group(1) or match.group(2)
+    return int(value) if value else None
+
+
 def blocked_tools(decision: Decision) -> frozenset[str]:
     """Which tools the loop must refuse to dispatch this turn."""
     return frozenset() if decision.may_mutate else MUTATING_TOOLS

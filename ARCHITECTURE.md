@@ -8,6 +8,8 @@ agent. All three call the same services and share the same Pydantic models.
 `BUILT` works and is tested · `PLANNED` designed, not yet written ·
 `OPEN` a decision is still outstanding (see `DECISIONS.md`).
 
+All 17 decisions are now closed; nothing in this document is `OPEN`.
+
 Decisions referenced as D1–D17 are recorded in `DECISIONS.md` with the
 alternatives that were rejected and why.
 
@@ -120,7 +122,7 @@ Three things in that trace are deliberate and will be asked about:
 
 ---
 
-## 3. Data model `BUILT` (order_events `PLANNED`)
+## 3. Data model `BUILT`
 
 Every table is in Postgres because the server is serverless: two calls from one
 MCP client routinely land on different instances, so an in-process cart would
@@ -158,7 +160,7 @@ never occurs.
 
 ---
 
-## 4. `confirmation_id` — the centre of the design `PLANNED`
+## 4. `confirmation_id` — the centre of the design `BUILT`
 
 `preview_order` mints one; `place_order` will not run without a valid one. The
 threat model is not a confused user, it is **a hostile model calling our tools
@@ -210,7 +212,7 @@ explicitly on the test matrix. See D3.
 
 ---
 
-## 5. Guardrails — enforced at the tool boundary `PLANNED`
+## 5. Guardrails — enforced at the tool boundary `BUILT`
 
 15 points, tested by graders driving the MCP server directly. Therefore every
 rule is a pure function in `app/guardrails/`, called from the service layer.
@@ -290,7 +292,7 @@ matters more than the prompt one:
 
 ---
 
-## 6. ETA, fees and money `PLANNED` — D16, D17
+## 6. ETA, fees and money `BUILT` — D16, D17
 
 ```
 travel_min   = round(haversine_km(restaurant, user) / 18.0 * 60) + 5
@@ -327,7 +329,7 @@ client is never trusted.
 
 ---
 
-## 7. Order lifecycle `PLANNED` — D10, lazy materialisation
+## 7. Order lifecycle `BUILT` — D10, lazy materialisation
 
 `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, forward only,
 with `CANCELLED` as the one branch. **Cancellation is allowed in `PLACED` and
@@ -378,7 +380,7 @@ in the system that does.
 
 ---
 
-## 8. MCP server `PLANNED`
+## 8. MCP server `BUILT`
 
 Mounted inside the FastAPI app, not beside it:
 
@@ -423,17 +425,29 @@ correctly — not that the list is exactly eight.
 
 ---
 
-## 9. Agent and evals `PLANNED`
+## 9. Agent and evals `BUILT`
 
 An async tool-calling loop over the same tools, streaming over SSE with a
 visible tool-call trace (G1).
 
 The ask-vs-act policy is the part worth defending. Six of the 40 sample intents
 score `asks_clarifying_question`, so leaving it to the model's mood would be
-gambling those points. The design (D7, `OPEN`) is a hybrid: the prompt writes
-the question, and code *verifies* that no mutating tool ran before the first
-question on an ambiguous turn, with "exactly one question" enforced by a
-per-turn counter.
+gambling those points. D7 is a hybrid: `needs_clarification` is a pure
+function in `app/agent/policy.py`, and the loop **refuses to dispatch** any
+mutating tool on an ambiguous turn — so a model that ignores the instruction
+gets a refusal, not a side effect.
+
+When one question does not resolve it, the agent stops asking rather than
+looping. Turn two takes the most likely reading, says what it assumed, and
+shows a preview. Guessing is safe there precisely because of §4 and §5: a
+wrong assumption cannot break the diet or allergens, and cannot become an
+order without an explicit yes.
+
+Genie reaches the tools over FastMCP's **in-memory transport** — the same
+tool objects and schemas an external client gets, with no network hop. With
+no HTTP request there is no Authorization header, so identity comes from a
+context variable set by the authenticated chat route. Identity still never
+comes from a tool argument, which is the property that matters.
 
 **Eval checkers are deterministic**, scored against database state and the tool
 log rather than by an LLM judge:

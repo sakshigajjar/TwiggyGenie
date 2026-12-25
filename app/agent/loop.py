@@ -24,7 +24,7 @@ from typing import Any
 
 from fastmcp import Client
 
-from app.agent.policy import Action, blocked_tools, decide
+from app.agent.policy import Action, blocked_tools, decide, extract_budget
 from app.agent.prompt import SYSTEM_PROMPT, profile_block, turn_instruction
 from app.agent.providers import LLMProvider, Message, get_provider
 from app.mcp_server.auth import acting_as
@@ -93,12 +93,16 @@ class GenieAgent:
         self.provider = provider or get_provider()
         self.history: list[Message] = []
         self.consecutive_ambiguous_turns = 0
+        #: A limit the user stated in words, carried across turns. Sticky: a
+        #: later "yes" does not cancel "under 300".
+        self.stated_budget: int | None = None
 
     async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
         """One user message in, one reply out, with every tool call recorded."""
         started = time.perf_counter()
         decision = decide(text, cart_is_empty, self.consecutive_ambiguous_turns)
         blocked = blocked_tools(decision)
+        self.stated_budget = extract_budget(text) or self.stated_budget
 
         result = TurnResult(reply="")
         self.history.append(Message(role="user", content=text))
@@ -194,8 +198,19 @@ class GenieAgent:
                 payload,
             )
 
+        arguments = dict(call.arguments)
+        if (
+            call.name == "preview_order"
+            and self.stated_budget is not None
+            and not arguments.get("max_subtotal")
+        ):
+            # The model was asked to pass this and often does. When it does
+            # not, the server still gets the limit — the difference between a
+            # suggestion and a guarantee.
+            arguments["max_subtotal"] = self.stated_budget
+
         try:
-            response = await client.call_tool(call.name, call.arguments)
+            response = await client.call_tool(call.name, arguments)
             payload = response.structured_content or {"ok": True}
         except Exception as exc:  # a tool that raises is a bug, not a refusal
             payload = {
@@ -207,7 +222,7 @@ class GenieAgent:
         return (
             TraceEntry(
                 tool=call.name,
-                arguments=call.arguments,
+                arguments=arguments,
                 ok=bool(payload.get("ok")),
                 error_code=payload.get("error_code"),
                 latency_ms=int((time.perf_counter() - started) * 1000),
