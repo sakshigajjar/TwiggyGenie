@@ -19,6 +19,7 @@ from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created_at_column, uuid_pk
+from app.schemas.enums import OrderStatus
 
 
 class OrderConfirmation(Base):
@@ -100,9 +101,15 @@ class Order(Base):
     delivery_lat: Mapped[float] = mapped_column(Float, nullable=False)
     delivery_lng: Mapped[float] = mapped_column(Float, nullable=False)
 
-    #: Promised ETA in minutes, computed once at placement so `track_order`
-    #: reports the same number it quoted.
-    eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Whole rupees. Computed at placement from the distance, then frozen.
+    delivery_fee: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: The two halves of the ETA, stored separately because the lifecycle
+    #: needs them individually: cooking takes `prep_minutes` and the ride takes
+    #: `travel_minutes`. Frozen at placement so `track_order` reports the
+    #: numbers that were quoted.
+    prep_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    travel_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
 
     #: The clock the whole lifecycle is derived from.
     placed_at: Mapped[datetime] = created_at_column()
@@ -113,6 +120,45 @@ class Order(Base):
     items: Mapped[list[OrderItem]] = relationship(
         back_populates="order", cascade="all, delete-orphan", lazy="selectin"
     )
+    events: Mapped[list[OrderEvent]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+    @property
+    def eta_minutes(self) -> int:
+        """The ETA quoted to the user, which is just its two halves."""
+        return self.prep_minutes + self.travel_minutes
+
+
+class OrderEvent(Base):
+    """One lifecycle transition, written when a read first observes it.
+
+    Decision D10. There is no scheduler — `pg_cron` stops when Neon's compute
+    suspends and Vercel Schedules fire at most every 15 minutes on Hobby — so
+    nothing can advance an order in the background. Instead the status is a
+    pure function of elapsed time, and `track_order` materialises whichever
+    transitions should already have happened.
+
+    `occurred_at` is the **derived** moment the transition happened, not the
+    moment a read noticed it. A cron job could only ever record "I saw this at
+    10:31"; this records "this happened at 10:27". `recorded_at` keeps the
+    observation time too, so the gap between them is visible.
+
+    The composite primary key makes the insert idempotent, so two concurrent
+    `track_order` calls cannot write the same transition twice.
+    """
+
+    __tablename__ = "order_events"
+
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[OrderStatus] = mapped_column(String(20), primary_key=True)
+
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_at: Mapped[datetime] = created_at_column()
+
+    order: Mapped[Order] = relationship(back_populates="events")
 
 
 class OrderItem(Base):

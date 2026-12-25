@@ -170,7 +170,8 @@ async def test_one_confirmation_cannot_back_two_orders(session, restaurant_row, 
             delivery_address=address,
             delivery_lat=lat,
             delivery_lng=lng,
-            eta_minutes=31,
+            prep_minutes=15,
+            travel_minutes=16,
         )
         order.items.append(
             OrderItem(dish_id="D0001", dish_name="Mysore Masala Dosa", quantity=2, unit_price=343)

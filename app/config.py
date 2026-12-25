@@ -36,17 +36,52 @@ class Settings(BaseSettings):
     allowed_hosts: str = "localhost,127.0.0.1"
     cors_origins: str = "http://localhost:5173"
 
-    # --- domain constants ---------------------------------------------------
-    #: Average delivery speed for the ETA formula, km/h. See the twiggy-domain
-    #: skill for why 22 and what it does to the candidate set.
-    eta_speed_kmph: float = 22.0
+    # --- ETA (D16) ----------------------------------------------------------
+    #: Average delivery speed, km/h. An Indian-city two-wheeler average.
+    eta_speed_kmph: float = 18.0
 
-    #: How long a preview_order confirmation stays valid. Long enough for a
-    #: conversation, short enough that a leaked id is stale before it is found.
-    confirmation_ttl_seconds: int = 300
+    #: Added to every delivery: the rider waits at the counter, then finds the
+    #: door. Without it the ETA is implausibly optimistic for short distances.
+    eta_handoff_minutes: int = 5
+
+    # --- money (D17) --------------------------------------------------------
+    #: delivery_fee = base + per_km * distance, waived at or above the free
+    #: threshold. Whole rupees, like everything else.
+    delivery_fee_base: int = 20
+    delivery_fee_per_km: int = 8
+    free_delivery_above: int = 499
 
     #: The hard re-ask ceiling in whole rupees (guardrail G3).
+    #:
+    #: This and every intent's max_total compare against the **subtotal**, not
+    #: the total. Measured reason: the median distance from a city centre is
+    #: 6.4 km, so the fee is Rs 71 on anything under Rs 499. Counting it toward
+    #: max_total makes "a dessert under Rs 150" impossible in every city, which
+    #: would fail four intents because of a fee the brief never asked for.
     budget_reask_ceiling: int = 2000
+
+    # --- lifecycle (D10, D12) -----------------------------------------------
+    #: Simulated minutes per real minute. 60 means one simulated minute per
+    #: real second, so an order reaches DELIVERED in about 90 seconds. Set to 1
+    #: for real time. The stage durations below are always in real-world
+    #: minutes; only the clock is scaled, so the lifecycle stays honest.
+    sim_speed: int = 60
+
+    #: Stage durations in simulated minutes, measured from the previous stage.
+    #: The two cooking/travel stages come from the order itself.
+    stage_placed_to_accepted: float = 0.5
+    stage_accepted_to_preparing: float = 0.75
+
+    # --- tokens -------------------------------------------------------------
+    #: How long a preview_order confirmation stays valid (D15). Long enough for
+    #: a conversation, short enough that a leaked id is stale before it is
+    #: found. An expired one is never extended — the caller previews again.
+    confirmation_ttl_seconds: int = 300
+
+    #: Eval tokens outlive a slow grading window (D13). Submission is 27 Dec
+    #: and the link must work until 31 Jan; a 24-hour token would 401 during
+    #: judging and look exactly like a broken MCP server.
+    eval_token_ttl_days: int = 7
 
     @property
     def allowed_hosts_list(self) -> list[str]:
