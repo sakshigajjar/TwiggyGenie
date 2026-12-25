@@ -22,6 +22,17 @@ from app.models.order import Order, OrderEvent
 from app.schemas.enums import CANCELLABLE_STATUSES, OrderStatus
 
 
+def as_utc(value: datetime) -> datetime:
+    """Attach UTC to a naive timestamp.
+
+    Postgres `TIMESTAMPTZ` hands back timezone-aware datetimes; SQLite, which
+    the tests use, has no such type and hands back naive ones. Everything the
+    database stores is UTC either way, so normalising here keeps the arithmetic
+    below correct on both rather than scattering tzinfo checks through it.
+    """
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def schedule_for(prep_minutes: int, travel_minutes: int) -> list[tuple[OrderStatus, float]]:
     """Every transition and how many simulated minutes after `placed_at` it happens.
 
@@ -50,7 +61,7 @@ def elapsed_simulated_minutes(placed_at: datetime, now: datetime) -> float:
     minutes. At the default of 60, one real second is one simulated minute, so
     a 41-minute delivery completes in about 41 real seconds.
     """
-    real_minutes = (now - placed_at).total_seconds() / 60.0
+    real_minutes = (as_utc(now) - as_utc(placed_at)).total_seconds() / 60.0
     return real_minutes * get_settings().sim_speed
 
 
@@ -68,7 +79,7 @@ def reached_transitions(order: Order, now: datetime) -> list[tuple[OrderStatus, 
         if offset > elapsed:
             break
         real_offset = timedelta(minutes=offset / sim_speed)
-        reached.append((status, order.placed_at + real_offset))
+        reached.append((status, as_utc(order.placed_at) + real_offset))
     return reached
 
 
