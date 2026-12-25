@@ -48,7 +48,15 @@ def get_engine() -> AsyncEngine:
     return create_async_engine(
         settings.database_url,
         poolclass=NullPool,
-        connect_args={"prepared_statement_cache_size": 0},
+        # `statement_cache_size` is asyncpg's own keyword and is what actually
+        # disables the cache. (SQLAlchemy exposes a dialect-level
+        # `prepared_statement_cache_size` via the URL query string; passing
+        # that name here instead reaches asyncpg.connect() as an unknown
+        # keyword and raises at connect time.)
+        #
+        # `ssl="require"` replaces Neon's `sslmode=require&channel_binding=...`
+        # query params, which asyncpg does not parse.
+        connect_args={"statement_cache_size": 0, "ssl": "require"},
         echo=False,
     )
 

@@ -48,7 +48,7 @@ def elapsed_simulated_minutes(placed_at: datetime, now: datetime) -> float:
 
     SIM_SPEED only stretches the clock; the stage durations stay in real-world
     minutes. At the default of 60, one real second is one simulated minute, so
-    an order reaches DELIVERED in about 90 seconds instead of 44 real ones.
+    a 41-minute delivery completes in about 41 real seconds.
     """
     real_minutes = (now - placed_at).total_seconds() / 60.0
     return real_minutes * get_settings().sim_speed

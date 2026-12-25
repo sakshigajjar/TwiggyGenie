@@ -365,8 +365,8 @@ Stage durations, each divided by `SIM_SPEED`:
 | PREPARING → OUT_FOR_DELIVERY | max `prep_minutes` |
 | OUT_FOR_DELIVERY → DELIVERED | `travel_min` |
 
-`SIM_SPEED=60` (default, D12) means one simulated minute per real second, so an
-order reaches DELIVERED in about 90 seconds. `SIM_SPEED=1` is real time. The
+`SIM_SPEED=60` (default, D12) means one simulated minute per real second, so a
+typical order reaches DELIVERED in 30-80 real seconds. `SIM_SPEED=1` is real time. The
 compression lives in an env var rather than in the constants, so the lifecycle
 is honest and only the clock is scaled — nobody is going to watch a 44-minute
 delivery during a demo or a 40-intent eval run.

@@ -62,7 +62,7 @@ class Settings(BaseSettings):
 
     # --- lifecycle (D10, D12) -----------------------------------------------
     #: Simulated minutes per real minute. 60 means one simulated minute per
-    #: real second, so an order reaches DELIVERED in about 90 seconds. Set to 1
+    #: real second, so a typical order completes in 30-80 seconds. Set to 1
     #: for real time. The stage durations below are always in real-world
     #: minutes; only the clock is scaled, so the lifecycle stays honest.
     sim_speed: int = 60
