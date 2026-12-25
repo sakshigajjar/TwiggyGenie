@@ -32,6 +32,9 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"(?i)(?:api[_-]?key|secret|password|passwd|token|bearer)"
             r"\s*[:=]\s*[\"']?([A-Za-z0-9/+_-]{16,})[\"']?"
+            # Not a function call: `token = get_access_token()` is code, and a
+            # scanner that flags code is a scanner people stop reading.
+            r"(?!\s*\()"
         ),
     ),
     # "Authorization: Bearer <value>" uses a space, not = or :, so it needs its own

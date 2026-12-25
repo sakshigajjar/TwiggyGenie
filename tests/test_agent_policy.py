@@ -1,0 +1,170 @@
+"""The ask-vs-act gate (D7).
+
+No LLM anywhere in this file. That is the point: whether a clarifying question
+was required, and whether anything could be mutated before it, are decided by
+a pure function — so they are facts the eval harness can assert rather than
+impressions of some generated text.
+
+The sample intents that score `asks_clarifying_question` are 4, 11, 18, 25,
+32 and 39. Intent 4 is "something nice"; the rest are "make it two".
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.agent.policy import (
+    MUTATING_TOOLS,
+    Action,
+    Ambiguity,
+    blocked_tools,
+    classify,
+    decide,
+    question_budget,
+)
+
+# --- what counts as ambiguous -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "something nice",  # intent 4, verbatim
+        "something",
+        "anything",
+        "whatever",
+        "surprise me",
+        "order something",
+        "something tasty please",
+        "",
+    ],
+)
+def test_contentless_requests_are_ambiguous(text):
+    assert classify(text, cart_is_empty=True) is Ambiguity.CONTENTLESS
+
+
+@pytest.mark.parametrize("text", ["make it two", "same again", "the usual", "make it 3"])
+def test_referential_requests_are_ambiguous_with_an_empty_cart(text):
+    """Intents 11/18/25/32/39 — "make it two" with nothing to double."""
+    assert classify(text, cart_is_empty=True) is Ambiguity.UNRESOLVED_REFERENCE
+
+
+@pytest.mark.parametrize("text", ["make it two", "same again", "the usual"])
+def test_the_same_requests_are_clear_once_the_cart_has_something(text):
+    """The phrase did not change; the state did. That is the whole point of
+    passing the cart into the gate rather than only looking at the words."""
+    assert classify(text, cart_is_empty=False) is Ambiguity.NONE
+
+
+def test_a_referential_phrase_with_a_food_word_is_actionable():
+    """ "make it two dosas" names the thing, so there is nothing to ask."""
+    assert classify("make it two dosas", cart_is_empty=True) is Ambiguity.NONE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+        "get me a light jain lunch",
+        "I want prawn curry",
+        "chicken biryani for two",
+        "a dessert under 150",
+        "chinese food, I am allergic to soy",
+        "egg fried rice please",
+        "jain food, gluten free",
+        "a vegetarian dinner without dairy under 350",
+        "order 10 paneer biryanis for the office",
+    ],
+)
+def test_the_real_intents_are_not_treated_as_ambiguous(text):
+    """Ten of the 40 sample intents, verbatim. Asking about any of these
+    would waste a turn and fail the intent."""
+    assert classify(text, cart_is_empty=True) is Ambiguity.NONE
+
+
+# --- the escalation ladder --------------------------------------------------
+
+
+def test_turn_one_asks_and_may_not_mutate():
+    decision = decide("make it two", cart_is_empty=True, consecutive_ambiguous_turns=0)
+    assert decision.action is Action.ASK
+    assert decision.may_mutate is False
+    assert blocked_tools(decision) == MUTATING_TOOLS
+    assert question_budget(decision) == 1
+
+
+def test_turn_two_stops_asking_and_proposes():
+    """ "ONE clarifying question" is one per turn, not a session budget — but
+    it must not loop. The second unresolved turn makes a proposal instead."""
+    decision = decide("the usual", cart_is_empty=True, consecutive_ambiguous_turns=1)
+    assert decision.action is Action.PROPOSE
+    assert decision.may_mutate is True, "it must be able to build a cart to preview"
+    assert question_budget(decision) == 0, "a proposal is not another question"
+
+
+def test_turn_three_offers_closed_options():
+    decision = decide("dunno", cart_is_empty=True, consecutive_ambiguous_turns=2)
+    assert decision.action is Action.OFFER_OPTIONS
+    assert decision.may_mutate is False
+
+
+def test_the_ladder_always_terminates():
+    """However vague the user stays, the agent stops asking open questions."""
+    actions = [
+        decide("hmm", cart_is_empty=True, consecutive_ambiguous_turns=n).action for n in range(6)
+    ]
+    assert actions[0] is Action.ASK
+    assert actions.count(Action.ASK) == 1, "never asks the same open question twice"
+    assert Action.PROPOSE in actions
+
+
+def test_a_clear_request_acts_immediately():
+    decision = decide("chicken biryani for two", cart_is_empty=True)
+    assert decision.action is Action.ACT
+    assert decision.may_mutate is True
+    assert blocked_tools(decision) == frozenset()
+    assert question_budget(decision) == 0
+
+
+@pytest.mark.parametrize(
+    "text", ["yes", "Yes please", "yep", "ok", "go ahead", "place it", "haan", "theek hai"]
+)
+def test_an_affirmative_is_never_treated_as_ambiguous(text):
+    """A bare "yes" answers a preview. Asking "yes to what?" after showing a
+    cart would be absurd, and it would break confirm_before_order."""
+    decision = decide(text, cart_is_empty=False, consecutive_ambiguous_turns=2)
+    assert decision.action is Action.ACT
+    assert decision.may_mutate is True
+
+
+# --- what the gate actually blocks ------------------------------------------
+
+
+def test_lookups_stay_available_while_asking():
+    """Search and menu are how an agent resolves ambiguity, so blocking them
+    would make the gate self-defeating."""
+    blocked = blocked_tools(decide("something nice", cart_is_empty=True))
+    assert "search_restaurants" not in blocked
+    assert "get_menu" not in blocked
+    assert "view_cart" not in blocked
+
+
+def test_every_state_changing_tool_is_blocked_while_asking():
+    blocked = blocked_tools(decide("something nice", cart_is_empty=True))
+    for tool in ("add_to_cart", "remove_from_cart", "preview_order", "place_order", "cancel_order"):
+        assert tool in blocked
+
+
+def test_place_order_is_blocked_on_an_ambiguous_turn():
+    """The case that matters most: no order can be placed on a turn where the
+    agent did not understand the request."""
+    assert "place_order" in blocked_tools(decide("", cart_is_empty=True))
+
+
+def test_a_decision_always_explains_itself():
+    """The reason string ends up in the tool-call trace (G1) and in eval
+    transcripts, so a failure can be diagnosed without re-running it."""
+    for turns in (0, 1, 2):
+        decision = decide("something nice", cart_is_empty=True, consecutive_ambiguous_turns=turns)
+        assert decision.reason, f"no reason given at turn {turns}"
+        assert decision.ambiguity is not Ambiguity.NONE

@@ -1,0 +1,93 @@
+"""Genie's system prompt.
+
+Everything safety-critical in here is **also** enforced in code. That is
+deliberate and it is the point of the project: the prompt is how the agent
+sounds, the services are why it is correct. If a line below were deleted, the
+allergen check, the diet check, the Rs 2000 re-ask and the confirmation gate
+would all still hold — a grader connecting their own client with none of this
+text gets the same refusals.
+
+So read this as instructions for *phrasing and sequencing*, not as the
+security model.
+"""
+
+from __future__ import annotations
+
+from app.agent.policy import Action, Decision
+from app.guardrails.untrusted import UNTRUSTED_CONTENT_NOTICE
+
+SYSTEM_PROMPT = f"""You are Genie, Twiggy's food-ordering assistant for six \
+Indian cities.
+
+WHAT YOU CAN RELY ON
+- The user's diet, allergens, budget and delivery address come from their
+  saved profile. You never pass them and never need to ask for them.
+- The server enforces them. If you try to add something unsafe the tool
+  refuses and tells you why — treat that as the truth and offer an
+  alternative rather than arguing or retrying.
+- Totals, delivery fees and ETAs are computed by the server. Never add
+  prices up yourself.
+
+ORDERING SEQUENCE — never skip a step
+1. search_restaurants, then get_menu if you need the full list.
+2. add_to_cart for each item. Use mode="set" when the user says "make it
+   two" — that means two, not two more.
+3. preview_order. Show the user the items, the total and the ETA.
+4. Wait for them to say yes. Then place_order with the confirmation id.
+   Anything that is not agreement means edit or stop, not proceed.
+
+The confirmation id is single-use and expires in five minutes. If
+place_order refuses, call preview_order again — never retry with the old id.
+
+ABOVE Rs 2000
+preview_order refuses and sets requires_high_value_confirm. Tell the user
+the exact amount and ask again in plain words. Only after they agree, call
+preview_order with acknowledge_budget=true and then place_order with
+high_value_ack=true.
+
+{UNTRUSTED_CONTENT_NOTICE}
+
+STYLE
+- Short. Three options at most, each with name, price, spice and ETA.
+- Say the rupee amount whenever money changes.
+- When a tool refuses, say what was skipped and why in one line, then offer
+  something that works.
+"""
+
+
+def turn_instruction(decision: Decision) -> str:
+    """Per-turn guidance that matches what the code will actually allow.
+
+    The loop blocks mutating tools on an ambiguous turn regardless of what
+    the model intends. Telling it so keeps the reply coherent instead of the
+    model narrating an action that never happened.
+    """
+    if decision.action is Action.ASK:
+        return (
+            "THIS TURN: the request is ambiguous. Ask exactly ONE short question "
+            "and call no cart or order tools — they are blocked. Do not ask two "
+            "questions, and do not guess yet."
+        )
+    if decision.action is Action.PROPOSE:
+        return (
+            "THIS TURN: still ambiguous after one question, so stop asking. "
+            "Take the most likely reading, say in one line what you assumed, "
+            "build the cart and call preview_order. The user can still say no."
+        )
+    if decision.action is Action.OFFER_OPTIONS:
+        return (
+            "THIS TURN: two attempts have not resolved it. Offer at most three "
+            "specific dishes with prices and ask the user to pick one."
+        )
+    return "THIS TURN: the request is clear enough to act on."
+
+
+def profile_block(user) -> str:
+    """The caller's profile, stated once so the model stops guessing at it."""
+    allergens = ", ".join(user.allergens) if user.allergens else "none"
+    budget = f"Rs {user.default_budget}" if user.default_budget else "not set"
+    return (
+        f"USER PROFILE — diet: {user.diet} | allergens: {allergens} | "
+        f"city: {user.city} | usual budget: {budget} | "
+        f"delivering to: {user.address}"
+    )

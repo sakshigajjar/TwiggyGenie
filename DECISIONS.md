@@ -394,28 +394,85 @@ the eval set.
 
 ---
 
-## OPEN — still to decide
+## D7 — Ask vs act: prompt phrases it, code enforces it
 
-### D7 — Agent loop: ask-vs-act policy
+**Decided 26 Dec: C, with a two-strike escalation.**
 
-| option | pros | cons |
+M4 requires "asks ONE clarifying question when ambiguous", and six of the 40
+intents score on it. Leaving that to the model's mood would be gambling six
+points, so:
+
+- **`needs_clarification(turn, cart, history)`** is a pure function in
+  `app/agent/policy.py`. No LLM, unit-testable, and it is the thing I can
+  point at in the walkthrough.
+- When it fires, the loop **refuses to dispatch any mutating tool** that turn.
+  The model cannot barrel ahead even if it wants to.
+- A per-turn counter caps it at **exactly one** question. Not "usually one".
+
+The prompt still writes the question, because a model phrases "two of what —
+your cart is empty" far better than a template, and the question the user
+reads should sound like a person. The code only guarantees that a question
+was asked and that nothing was mutated first.
+
+**Rejected — A, a pure code gate.** Fully deterministic, but it asks in cases
+where a human would just get on with it, and template questions read badly.
+
+**Rejected — B, prompt only.** Unverifiable. The eval checker needs to assert
+"turn 1 ended in a question with zero cart mutations", and that has to be a
+fact about what ran, not an impression of the text.
+
+### What happens when the answer is still ambiguous
+
+"ONE clarifying question" means **one per turn, not one per conversation** —
+it is a rule against interrogating, not a budget for the session. But left
+there it loops: vague, ask, vague, ask. So a second counter escalates.
+
+| turn | state | behaviour |
 |---|---|---|
-| **A. Code gate — before any mutating tool, a deterministic `needs_clarification()` checks for missing required slots (dish/restaurant/quantity) and ambiguous references, and forces exactly one question** | testable in isolation; survives a model that wants to barrel ahead; directly answers the walkthrough question | can ask when a human wouldn't |
-| **B. Prompt instruction only** | flexible, natural | unverifiable; 6 of the 40 intents score `asks_clarifying_question`, and I'd be gambling them on model mood |
-| **C. Hybrid — prompt asks, code *verifies* that no mutating tool ran before the first question on an ambiguous turn** | natural phrasing, enforced floor | two places to reason about |
+| 1 | ambiguous | ask exactly one question, mutate nothing |
+| 2 | still ambiguous | **stop asking.** Take the most likely reading, say what was assumed, `preview_order`, show the cart |
+| 3+ | user declines or is still vague | offer at most three concrete options as a closed question |
 
-**My leaning: C.** The prompt writes the question; the code guarantees one was
-asked. "Exactly one" is enforced by a per-turn counter, not by hoping.
+Turn 2 converts an open question into a **proposal**. "Two of what?" followed
+by "the usual" becomes "I'll assume the Mysore Masala Dosa — Rs 686 for two,
+24 minutes. Shall I place it?" A yes/no is much easier to answer than an open
+question, and it makes progress instead of stalling.
 
-### D8 — LLM provider: Gemini vs Groq
+**Guessing is safe here, and that is the whole argument.** A wrong assumption
+at turn 2 cannot do damage, because the guardrails already bound it: it cannot
+break the diet or allergens (G1/G2), cannot exceed Rs 2000 without a second
+confirmation (G3), cannot order from a closed restaurant (G5), and **cannot
+place an order at all** without a `preview_order` and an explicit yes. The
+worst case is a cart the user declines. The confirmation gate is what makes
+"act on your best interpretation" acceptable rather than reckless.
 
-Both free-tier. Decision hinges on tool-calling reliability and rate limits
-during a 40-intent eval run.
+### Under-specified is not the same as over-constrained
 
-**My leaning:** Gemini (`google-genai` 3.x) for the primary loop — stronger
-structured tool-calling — with the provider behind a thin interface so swapping
-to Groq is a config change, not a rewrite. Worth 30 minutes to build that seam.
+If nothing satisfies the request — jain, gluten-free, under Rs 150, in a city
+with no match — that is not a clarifying question, it is
+`refuse_or_alternative`, which 11 of the 40 intents score on. Asking "what
+would you like instead?" wastes a turn when the honest answer is "nothing fits
+under Rs 150; the cheapest jain gluten-free dish is Rs 180, want that?" So
+the gate distinguishes the two and only asks in the first case.
+
+## D8 — LLM provider: Gemini, behind a one-line seam
+
+**Decided 26 Dec: `gemini-2.5-flash` via `google-genai`, behind a provider
+interface so Groq is a config change rather than a rewrite.**
+
+Gemini Flash has the stronger structured tool-calling of the two free tiers,
+which is what this loop lives or dies on. But free-tier rate limits are the
+real risk during a 25-intent eval run, and discovering that at 2am on the
+27th with the provider hard-wired would be the expensive version of this
+mistake. So `app/agent/providers.py` defines one small interface and
+`LLM_PROVIDER` picks the implementation.
+
+**Rejected — Groq as primary.** Faster, but a tighter tokens-per-minute cap
+that can stall a long multi-turn tool loop mid-eval.
+
+**Rejected — hard-wiring either.** The seam costs about thirty lines and buys
+a one-line escape from a rate limit on the last day.
 
 ---
 
-*(Decisions move from OPEN to a numbered section above once I've chosen.)*
+*No decisions are open. Every choice above records what was rejected and why.*
