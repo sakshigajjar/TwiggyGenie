@@ -47,9 +47,69 @@ CITY_ALIASES = {
 FALLBACK_CITY = "Bengaluru"
 
 
+#: scrypt cost. 2**14 keeps a login under ~100ms on Vercel's runtime while
+#: still being memory-hard; the point is that a stolen hash is expensive to
+#: attack, not that it is impossible.
+_SCRYPT_N = 2**14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+
+
 def hash_token(raw: str) -> str:
-    """Hex SHA-256. The only form of a token that ever reaches the database."""
+    """Hex SHA-256. The only form of a token that ever reaches the database.
+
+    A plain hash is right here and wrong for passwords. A token is 32 bytes of
+    `secrets.token_urlsafe`, so there is no dictionary to attack — slowing the
+    hash down would only slow down every legitimate MCP call.
+    """
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    """Salted scrypt, stored as `scrypt$salt$key`.
+
+    Passwords are human-chosen and guessable, so they get a deliberately slow
+    memory-hard KDF rather than the plain SHA-256 used for tokens. `scrypt`
+    is in the standard library, which keeps one fewer dependency on the
+    critical path.
+    """
+    salt = secrets.token_bytes(16)
+    key = hashlib.scrypt(
+        password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32
+    )
+    return f"scrypt${salt.hex()}${key.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    """Constant-time check. False for any malformed or missing hash."""
+    if not stored:
+        return False
+    try:
+        algorithm, salt_hex, key_hex = stored.split("$")
+        if algorithm != "scrypt":
+            return False
+        candidate = hashlib.scrypt(
+            password.encode(),
+            salt=bytes.fromhex(salt_hex),
+            n=_SCRYPT_N,
+            r=_SCRYPT_R,
+            p=_SCRYPT_P,
+            dklen=32,
+        )
+    except (ValueError, TypeError):
+        return False
+    # compare_digest, not ==, so a wrong password cannot be narrowed down by
+    # timing how long the comparison took.
+    return secrets.compare_digest(candidate.hex(), key_hex)
+
+
+async def mint_token(session: AsyncSession, user: User, ttl_days: int | None = None) -> str:
+    """Issue a bearer token for an existing user and return it once."""
+    raw, hashed = generate_token()
+    expires_at = datetime.now(UTC) + timedelta(days=ttl_days) if ttl_days else None
+    session.add(ApiToken(user_id=user.id, token_hash=hashed, expires_at=expires_at))
+    await session.commit()
+    return raw
 
 
 def generate_token() -> tuple[str, str]:

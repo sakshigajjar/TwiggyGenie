@@ -16,6 +16,7 @@ import hashlib
 from dataclasses import dataclass
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails import Verdict, budget_warning, check_add_to_cart
@@ -33,12 +34,32 @@ class CartTotals:
 
 
 async def get_or_create_cart(session: AsyncSession, user: User) -> Cart:
-    """One cart per user, guaranteed by a unique constraint rather than by luck."""
+    """One cart per user, guaranteed by a unique constraint rather than by luck.
+
+    The insert is **committed**, not just flushed. A flush holds a lock on the
+    new row under `UNIQUE(user_id)` until its transaction ends, so any second
+    session asking for the same user's cart blocks until it times out — which
+    is exactly what happens when the agent's tools each open their own session
+    while an outer one is still open. Observed as a five-minute stall on
+    `add_to_cart` before this was committed here.
+
+    Creating an empty cart is also not something anyone would want to roll
+    back, so there is nothing to lose by committing it immediately.
+    """
     cart = await session.scalar(select(Cart).where(Cart.user_id == user.id))
-    if cart is None:
-        cart = Cart(user_id=user.id)
-        session.add(cart)
-        await session.flush()
+    if cart is not None:
+        return cart
+
+    cart = Cart(user_id=user.id)
+    session.add(cart)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Another session created it between the SELECT and the INSERT. The
+        # constraint did its job; take theirs.
+        await session.rollback()
+        return await session.scalar(select(Cart).where(Cart.user_id == user.id))
+    await session.refresh(cart)
     return cart
 
 

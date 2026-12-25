@@ -25,6 +25,10 @@ class ToolCall:
     name: str
     arguments: dict[str, Any]
     id: str = ""
+    #: Opaque per-provider data that has to survive a round trip. Gemini 2.5
+    #: returns a `thought_signature` with each function call and rejects the
+    #: next request if it is not echoed back; other providers ignore this.
+    provider_meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -81,7 +85,9 @@ class GeminiProvider(LLMProvider):
 
         declarations = [
             types.FunctionDeclaration(
-                name=t["name"], description=t["description"], parameters=t["parameters"]
+                name=t["name"],
+                description=t["description"],
+                parameters=_to_gemini_schema(t["parameters"]),
             )
             for t in tools
         ]
@@ -101,7 +107,15 @@ class GeminiProvider(LLMProvider):
             for part in (candidate.content.parts or []) if candidate.content else []:
                 if getattr(part, "function_call", None):
                     fc = part.function_call
-                    calls.append(ToolCall(name=fc.name, arguments=dict(fc.args or {}), id=fc.name))
+                    signature = getattr(part, "thought_signature", None)
+                    calls.append(
+                        ToolCall(
+                            name=fc.name,
+                            arguments=dict(fc.args or {}),
+                            id=fc.id or fc.name,
+                            provider_meta=({"thought_signature": signature} if signature else {}),
+                        )
+                    )
                 elif getattr(part, "text", None):
                     text_parts.append(part.text)
 
@@ -117,6 +131,65 @@ class GeminiProvider(LLMProvider):
         # Gemini 2.5 Flash published paid rate; the free tier bills nothing but
         # the eval table reports what the usage would cost.
         return (0.30, 2.50)
+
+
+#: Gemini accepts a strict subset of JSON Schema and rejects the whole
+#: request — not just the unknown key — if anything else appears. MCP tools
+#: emit full JSON Schema from Pydantic, so every declaration has to be
+#: translated down to this.
+_GEMINI_SCHEMA_KEYS = frozenset(
+    {"type", "description", "enum", "items", "properties", "required", "nullable", "format"}
+)
+
+
+def _to_gemini_schema(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Reduce a JSON Schema to the subset Gemini will accept.
+
+    Three things Pydantic emits that Gemini rejects outright:
+
+    * ``additionalProperties`` — dropped.
+    * ``$ref`` / ``$defs`` — inlined, because Gemini has no reference
+      resolver and simply fails.
+    * ``anyOf: [X, {"type": "null"}]`` — how Pydantic spells ``X | None``.
+      Flattened to ``X`` with ``nullable: true``.
+
+    Getting this wrong is a 400 on every single call, so it is worth the
+    thirty lines rather than hand-trimming each tool's schema.
+    """
+    defs = defs if defs is not None else schema.get("$defs", {})
+
+    if "$ref" in schema:
+        name = schema["$ref"].rsplit("/", 1)[-1]
+        inlined = dict(defs.get(name, {}))
+        inlined.update({k: v for k, v in schema.items() if k != "$ref"})
+        return _to_gemini_schema(inlined, defs)
+
+    # `X | None` arrives as a two-branch anyOf. Keep the real branch.
+    if "anyOf" in schema:
+        branches = [b for b in schema["anyOf"] if b.get("type") != "null"]
+        nullable = len(branches) != len(schema["anyOf"])
+        if len(branches) == 1:
+            reduced = _to_gemini_schema(branches[0], defs)
+            if nullable:
+                reduced["nullable"] = True
+            if "description" in schema:
+                reduced.setdefault("description", schema["description"])
+            return reduced
+        # A genuine union of several real types: Gemini has no equivalent, so
+        # fall back to a free-form string rather than failing the request.
+        return {"type": "string", "description": schema.get("description", "")}
+
+    cleaned = {k: v for k, v in schema.items() if k in _GEMINI_SCHEMA_KEYS}
+
+    if "properties" in cleaned:
+        cleaned["properties"] = {
+            name: _to_gemini_schema(sub, defs) for name, sub in cleaned["properties"].items()
+        }
+    if "items" in cleaned:
+        cleaned["items"] = _to_gemini_schema(cleaned["items"], defs)
+
+    cleaned.setdefault("type", "object" if "properties" in cleaned else "string")
+    return cleaned
 
 
 def _to_gemini_contents(messages: list[Message]) -> list[dict[str, Any]]:
@@ -137,7 +210,15 @@ def _to_gemini_contents(messages: list[Message]) -> list[dict[str, Any]]:
             if message.content:
                 parts.append({"text": message.content})
             for call in message.tool_calls:
-                parts.append({"function_call": {"name": call.name, "args": call.arguments}})
+                # The signature must come back exactly as it was issued, or
+                # Gemini 2.5 rejects the whole request.
+                part: dict[str, Any] = {
+                    "function_call": {"name": call.name, "args": call.arguments}
+                }
+                signature = call.provider_meta.get("thought_signature")
+                if signature:
+                    part["thought_signature"] = signature
+                parts.append(part)
             if parts:
                 contents.append({"role": "model", "parts": parts})
         elif message.role == "tool":
