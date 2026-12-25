@@ -78,6 +78,12 @@ async def run_intent(
         usage["prompt_tokens"] += meta.get("prompt_tokens", 0)
         usage["completion_tokens"] += meta.get("completion_tokens", 0)
         usage["latency_ms"] += meta.get("latency_ms", 0)
+        if meta.get("error"):
+            # An upstream failure is an error, never a quiet "the agent did
+            # nothing". Recording it as a failure would make a rate limit
+            # look like a bad answer.
+            transcript.error = meta["error"]
+            break
 
         history.append({"role": "user", "content": message})
         history.append({"role": "assistant", "content": turn.reply})
@@ -132,6 +138,7 @@ async def _chat(
     """One SSE exchange, decoded into a Turn."""
     tools: list[dict] = []
     reply, asked, meta = "", False, {}
+    upstream_error: str | None = None
 
     async with client.stream(
         "POST",
@@ -149,13 +156,19 @@ async def _chat(
                 payload = json.loads(line[6:])
                 if event == "tool":
                     tools.append(payload)
+                elif event == "error":
+                    upstream_error = payload.get("message")
                 elif event == "reply":
                     reply = payload.get("text", "")
                     asked = payload.get("asked_question", False)
+                    upstream_error = payload.get("error") or upstream_error
                 elif event == "done":
                     meta = payload
 
-    return Turn(user=message, reply=reply, tools=tools, asked_question=asked), meta
+    turn = Turn(user=message, reply=reply, tools=tools, asked_question=asked)
+    if upstream_error:
+        meta = {**meta, "error": upstream_error}
+    return turn, meta
 
 
 def _cost_usd(prompt_tokens: int, completion_tokens: int) -> float:

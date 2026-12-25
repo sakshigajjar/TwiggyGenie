@@ -58,6 +58,10 @@ class TurnResult:
     completion_tokens: int = 0
     latency_ms: int = 0
     stopped_on_step_cap: bool = False
+    #: Set when the model call itself failed. Without this an upstream error
+    #: is indistinguishable from the agent choosing to say nothing, which is
+    #: the single most misleading thing an eval run can report.
+    error: str | None = None
 
 
 def _mcp_tool_schemas(tools) -> list[dict[str, Any]]:
@@ -111,7 +115,14 @@ class GenieAgent:
                 tools = _mcp_tool_schemas(await client.list_tools())
 
                 for _step in range(MAX_STEPS):
-                    completion = await self.provider.complete(messages, tools)
+                    try:
+                        completion = await self.provider.complete(messages, tools)
+                    except Exception as exc:
+                        result.error = f"{type(exc).__name__}: {exc}"
+                        result.reply = (
+                            "Sorry — I could not reach the model just then. Please try that again."
+                        )
+                        break
                     result.prompt_tokens += completion.prompt_tokens
                     result.completion_tokens += completion.completion_tokens
 
@@ -217,12 +228,15 @@ async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> Asyn
     result = await agent.run_turn(text, cart_is_empty)
     for entry in result.trace:
         yield _sse("tool", asdict(entry))
+    if result.error:
+        yield _sse("error", {"message": result.error})
     yield _sse(
         "reply",
         {
             "text": result.reply,
             "asked_question": result.asked_question,
             "stopped_on_step_cap": result.stopped_on_step_cap,
+            "error": result.error,
         },
     )
     yield _sse(

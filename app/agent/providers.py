@@ -12,7 +12,9 @@ vendor's types.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,6 +50,41 @@ class Completion:
     tool_calls: list[ToolCall] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
+
+
+#: Free tiers rate-limit at around 10-15 requests a minute, and one eval run
+#: makes several hundred calls. Without backoff the run does not fail loudly,
+#: it fails *quietly*: the provider raises, the SSE stream ends, and every
+#: intent records an empty reply with zero tool calls.
+MAX_RETRIES = 4
+BASE_BACKOFF_SECONDS = 2.0
+
+
+def _is_rate_limited(exc: Exception) -> bool:
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code in (429, 503):
+        return True
+    text = str(exc).lower()
+    return "429" in text or "resource_exhausted" in text or "rate limit" in text
+
+
+async def with_retries(call, label: str = "llm"):
+    """Retry a provider call on rate limits, with exponential backoff.
+
+    Jittered so two concurrent eval workers do not synchronise and retry into
+    the same limit together.
+    """
+    last: Exception | None = None
+    for attempt in range(MAX_RETRIES):
+        try:
+            return await call()
+        except Exception as exc:
+            if not _is_rate_limited(exc) or attempt == MAX_RETRIES - 1:
+                raise
+            last = exc
+            delay = BASE_BACKOFF_SECONDS * (2**attempt) + random.uniform(0, 1)
+            await asyncio.sleep(delay)
+    raise last if last else RuntimeError(f"{label} failed")
 
 
 class LLMProvider(ABC):
@@ -97,8 +134,11 @@ class GeminiProvider(LLMProvider):
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
         )
 
-        response = await self._client.aio.models.generate_content(
-            model=self.model, contents=contents, config=config
+        response = await with_retries(
+            lambda: self._client.aio.models.generate_content(
+                model=self.model, contents=contents, config=config
+            ),
+            label="gemini",
         )
 
         calls: list[ToolCall] = []
@@ -281,11 +321,14 @@ class GroqProvider(LLMProvider):
             else:
                 payload.append({"role": message.role, "content": message.content})
 
-        response = await self._client.chat.completions.create(
-            model=self.model,
-            messages=payload,
-            temperature=self.temperature,
-            tools=[{"type": "function", "function": t} for t in tools] or None,
+        response = await with_retries(
+            lambda: self._client.chat.completions.create(
+                model=self.model,
+                messages=payload,
+                temperature=self.temperature,
+                tools=[{"type": "function", "function": t} for t in tools] or None,
+            ),
+            label="groq",
         )
         choice = response.choices[0].message
         calls = [
