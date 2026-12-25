@@ -60,3 +60,8 @@ testpaths = ["tests"]
 # The repo root is the import root: `app` is a package here, not an installed
 # distribution, so pytest needs it on sys.path.
 pythonpath = ["."]
+
+[dependency-groups]
+dev = [
+    "asgi-lifespan>=2.1.0",
+]

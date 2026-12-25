@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import eval as eval_router
 from app.config import get_settings
+from app.mcp_server.server import mcp_app
 
 settings = get_settings()
 
@@ -24,6 +25,9 @@ app = FastAPI(
     title="Twiggy Genie",
     description="Order food from any AI assistant over MCP.",
     version="0.1.0",
+    # The MCP session manager starts and stops with the app. Without this the
+    # transport raises on the first request.
+    lifespan=mcp_app.lifespan,
 )
 
 app.add_middleware(
@@ -49,3 +53,10 @@ async def healthz() -> dict[str, str]:
     every call would burn the compute allowance it is meant to protect.
     """
     return {"status": "ok"}
+
+
+# Mounted last and at the root, on purpose. Routes declared above are matched
+# first, so this only ever receives "/mcp". Mounting at "/mcp" instead would
+# make Starlette redirect a POST to "/mcp" -> "/mcp/" with a 307, and the
+# contract path is "/mcp" exactly.
+app.mount("/", mcp_app)
