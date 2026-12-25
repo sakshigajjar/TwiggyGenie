@@ -97,7 +97,10 @@ async def _recheck_cart(
 
 
 async def preview_order(
-    session: AsyncSession, user: User, acknowledge_budget: bool = False
+    session: AsyncSession,
+    user: User,
+    acknowledge_budget: bool = False,
+    max_subtotal: int | None = None,
 ) -> PreviewResult:
     """Validate the cart and mint a single-use confirmation id.
 
@@ -113,6 +116,27 @@ async def preview_order(
         return PreviewResult(verdict=verdict)
 
     totals = await totals_for(session, user, cart, items)
+
+    # A budget the user stated for *this* request ("under Rs 300"). Enforced
+    # here rather than trusted to the agent: the model is good at spotting the
+    # number and bad at keeping a running total across several add_to_cart
+    # calls, which is exactly how an eval run ends up at Rs 544 against a
+    # Rs 300 limit. Separate from G3, which is the Rs 2000 ceiling for
+    # everyone.
+    if max_subtotal is not None and totals.subtotal > max_subtotal:
+        return PreviewResult(
+            verdict=Verdict(
+                allowed=False,
+                rule_id="G4-STATED-BUDGET",
+                code=ErrorCode.BUDGET_EXCEEDED,
+                message=(
+                    f"The cart is Rs {totals.subtotal}, over the Rs {max_subtotal} "
+                    "the user asked for. Remove something or pick a cheaper dish."
+                ),
+            ),
+            totals=totals,
+            items=items,
+        )
 
     budget = check_budget(totals.subtotal, acknowledged=acknowledge_budget)
     if not budget.allowed:

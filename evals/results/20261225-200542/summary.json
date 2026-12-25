@@ -1,0 +1,18 @@
+{
+  "generated_at": "2026-12-25T20:05:43.349743+00:00",
+  "model": "gemini-2.5-flash",
+  "target": "https://twiggy-genie-rust-one.vercel.app",
+  "intents_run": 3,
+  "task_success": 1,
+  "task_success_rate": 0.333,
+  "constraint_violations": 1,
+  "errored": 0,
+  "avg_tool_calls": 3.33,
+  "p50_latency_ms": 6483,
+  "p95_latency_ms": 17391,
+  "prompt_tokens": 36526,
+  "completion_tokens": 769,
+  "total_cost_usd": 0.01288,
+  "cost_per_intent_usd": 0.004293,
+  "wall_clock_s": 28.3
+}

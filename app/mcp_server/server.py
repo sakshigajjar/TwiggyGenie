@@ -276,6 +276,17 @@ async def preview_order(
         bool,
         Field(description="Set true only after the user has confirmed an order over Rs 2000"),
     ] = False,
+    max_subtotal: Annotated[
+        int | None,
+        Field(
+            ge=0,
+            description=(
+                "A spending limit the user stated for this order, e.g. 300 for "
+                "'under 300'. Pass it and the server enforces it, so you do not "
+                "have to keep a running total yourself."
+            ),
+        ),
+    ] = None,
 ) -> PreviewOrderOutput:
     """Validate the cart and return a confirmation id required by place_order.
 
@@ -291,7 +302,7 @@ async def preview_order(
         if user is None:
             return PreviewOrderOutput(**UNAUTHENTICATED)
 
-        result = await order_service.preview_order(session, user, acknowledge_budget)
+        result = await order_service.preview_order(session, user, acknowledge_budget, max_subtotal)
         if not result.verdict.allowed:
             return PreviewOrderOutput(
                 ok=False,

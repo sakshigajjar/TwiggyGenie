@@ -39,6 +39,12 @@ ORDERING SEQUENCE — never skip a step
 The confirmation id is single-use and expires in five minutes. If
 place_order refuses, call preview_order again — never retry with the old id.
 
+WHEN THE USER NAMES A BUDGET
+"under 300" means the whole order, not one dish. Pass it to preview_order as
+max_subtotal and the server will enforce it — if the cart is over, you get a
+refusal and can swap something out. Do not try to keep the running total
+yourself.
+
 ABOVE Rs 2000
 preview_order refuses and sets requires_high_value_confirm. Tell the user
 the exact amount and ask again in plain words. Only after they agree, call
