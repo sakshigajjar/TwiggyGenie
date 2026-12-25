@@ -35,3 +35,9 @@ evals/results/**/transcripts/
 Thumbs.db
 .idea/
 .vscode/
+
+# added by `vercel link`; the negation must come after the glob or
+# .env.example stops being tracked
+.vercel
+.env*
+!.env.example
