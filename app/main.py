@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import eval as eval_router
+from app.api import genie as genie_router
 from app.config import get_settings
 from app.mcp_server.server import mcp_app
 
@@ -42,6 +43,7 @@ app.add_middleware(
 )
 
 app.include_router(eval_router.router)
+app.include_router(genie_router.router)
 
 
 @app.get("/healthz", tags=["ops"], summary="Liveness probe")

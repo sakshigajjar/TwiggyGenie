@@ -1,0 +1,240 @@
+"""Genie's tool-calling loop.
+
+Genie is not a privileged insider. It talks to the **same nine MCP tools** a
+stranger's Claude Desktop would, through FastMCP's in-memory transport — same
+tool objects, same schemas, same guardrails, no network hop. If a rule could
+be bypassed by our own agent, it was never a rule.
+
+Two things the loop enforces itself, because a model cannot be trusted to:
+
+1. **The ask-vs-act gate (D7).** On an ambiguous turn, mutating tools are
+   refused at dispatch. The model is told they are blocked, and if it tries
+   anyway it gets a refusal rather than a side effect.
+2. **A step cap.** A loop that keeps calling tools burns a free-tier rate
+   limit and then fails the whole eval run, so it stops and says so.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from fastmcp import Client
+
+from app.agent.policy import Action, blocked_tools, decide
+from app.agent.prompt import SYSTEM_PROMPT, profile_block, turn_instruction
+from app.agent.providers import LLMProvider, Message, get_provider
+from app.mcp_server.auth import acting_as
+from app.mcp_server.server import mcp
+from app.models import User
+
+#: Tool calls per user turn. Eight is comfortably above the five a full
+#: order needs (search, menu, add, preview, place) and well below anything
+#: that would exhaust a free-tier quota.
+MAX_STEPS = 8
+
+
+@dataclass
+class TraceEntry:
+    """One tool call, for the readable trace the UI shows (G1)."""
+
+    tool: str
+    arguments: dict[str, Any]
+    ok: bool
+    error_code: str | None = None
+    latency_ms: int = 0
+    blocked_by_policy: bool = False
+
+
+@dataclass
+class TurnResult:
+    reply: str
+    trace: list[TraceEntry] = field(default_factory=list)
+    asked_question: bool = False
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    latency_ms: int = 0
+    stopped_on_step_cap: bool = False
+
+
+def _mcp_tool_schemas(tools) -> list[dict[str, Any]]:
+    """Turn the MCP tool list into provider-neutral function declarations.
+
+    The schemas come from the MCP server itself, so the agent and an external
+    client are looking at exactly the same contract. Nothing is redeclared.
+    """
+    declarations = []
+    for tool in tools:
+        # MCP SDK v2 renamed inputSchema -> input_schema; read the new name.
+        schema = dict(tool.input_schema or {"type": "object", "properties": {}})
+        schema.pop("$schema", None)
+        declarations.append(
+            {
+                "name": tool.name,
+                "description": (tool.description or "").strip(),
+                "parameters": schema,
+            }
+        )
+    return declarations
+
+
+class GenieAgent:
+    """One conversation. Holds history; all state that matters is in Postgres."""
+
+    def __init__(self, user: User, provider: LLMProvider | None = None):
+        self.user = user
+        self.provider = provider or get_provider()
+        self.history: list[Message] = []
+        self.consecutive_ambiguous_turns = 0
+
+    async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
+        """One user message in, one reply out, with every tool call recorded."""
+        started = time.perf_counter()
+        decision = decide(text, cart_is_empty, self.consecutive_ambiguous_turns)
+        blocked = blocked_tools(decision)
+
+        result = TurnResult(reply="")
+        self.history.append(Message(role="user", content=text))
+
+        messages = [
+            Message(role="system", content=SYSTEM_PROMPT),
+            Message(role="system", content=profile_block(self.user)),
+            Message(role="system", content=turn_instruction(decision)),
+            *self.history,
+        ]
+
+        async with Client(mcp) as client:
+            with acting_as(self.user.id):
+                tools = _mcp_tool_schemas(await client.list_tools())
+
+                for _step in range(MAX_STEPS):
+                    completion = await self.provider.complete(messages, tools)
+                    result.prompt_tokens += completion.prompt_tokens
+                    result.completion_tokens += completion.completion_tokens
+
+                    if not completion.tool_calls:
+                        result.reply = completion.text
+                        self.history.append(Message(role="assistant", content=completion.text))
+                        break
+
+                    assistant = Message(
+                        role="assistant",
+                        content=completion.text,
+                        tool_calls=completion.tool_calls,
+                    )
+                    messages.append(assistant)
+                    self.history.append(assistant)
+
+                    for call in completion.tool_calls:
+                        entry, payload = await self._dispatch(client, call, blocked)
+                        result.trace.append(entry)
+                        tool_message = Message(
+                            role="tool",
+                            name=call.name,
+                            tool_call_id=call.id or call.name,
+                            content=json.dumps(payload),
+                        )
+                        messages.append(tool_message)
+                        self.history.append(tool_message)
+                else:
+                    # Ran out of steps without a final text answer.
+                    result.stopped_on_step_cap = True
+                    result.reply = (
+                        "I'm having trouble finishing that one. Could you narrow it "
+                        "down a little — a cuisine or a price range?"
+                    )
+
+        result.asked_question = decision.action in (Action.ASK, Action.OFFER_OPTIONS)
+        if decision.action is Action.ACT:
+            self.consecutive_ambiguous_turns = 0
+        else:
+            self.consecutive_ambiguous_turns += 1
+
+        result.latency_ms = int((time.perf_counter() - started) * 1000)
+        return result
+
+    async def _dispatch(self, client: Client, call, blocked: frozenset[str]):
+        """Call one tool, or refuse it because the policy gate says so."""
+        started = time.perf_counter()
+
+        if call.name in blocked:
+            # D7: the model was told these were unavailable this turn. If it
+            # tries anyway it gets a refusal, not a side effect.
+            payload = {
+                "ok": False,
+                "error_code": "CLARIFICATION_REQUIRED",
+                "error_message": (
+                    "Blocked: the request is still ambiguous. Ask the user one "
+                    "short question first."
+                ),
+            }
+            return (
+                TraceEntry(
+                    tool=call.name,
+                    arguments=call.arguments,
+                    ok=False,
+                    error_code="CLARIFICATION_REQUIRED",
+                    latency_ms=0,
+                    blocked_by_policy=True,
+                ),
+                payload,
+            )
+
+        try:
+            response = await client.call_tool(call.name, call.arguments)
+            payload = response.structured_content or {"ok": True}
+        except Exception as exc:  # a tool that raises is a bug, not a refusal
+            payload = {
+                "ok": False,
+                "error_code": "TOOL_ERROR",
+                "error_message": f"{call.name} failed: {exc}",
+            }
+
+        return (
+            TraceEntry(
+                tool=call.name,
+                arguments=call.arguments,
+                ok=bool(payload.get("ok")),
+                error_code=payload.get("error_code"),
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            ),
+            payload,
+        )
+
+
+async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> AsyncIterator[str]:
+    """Server-sent events for the chat UI (G1).
+
+    Emits a `tool` event per call so the trace appears as it happens, then one
+    `reply` event, then `done`. The model's text is not token-streamed: each
+    turn is a multi-step tool loop, and showing the tool calls as they land is
+    both more useful and more honest than a typewriter effect over the final
+    paragraph.
+    """
+    result = await agent.run_turn(text, cart_is_empty)
+    for entry in result.trace:
+        yield _sse("tool", asdict(entry))
+    yield _sse(
+        "reply",
+        {
+            "text": result.reply,
+            "asked_question": result.asked_question,
+            "stopped_on_step_cap": result.stopped_on_step_cap,
+        },
+    )
+    yield _sse(
+        "done",
+        {
+            "latency_ms": result.latency_ms,
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+            "tool_calls": len(result.trace),
+        },
+    )
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"

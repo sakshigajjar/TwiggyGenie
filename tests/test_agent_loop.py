@@ -1,0 +1,309 @@
+"""The agent loop, driven by a scripted provider.
+
+No real LLM: a fake provider returns a fixed sequence of tool calls, so these
+tests assert what the *loop* does rather than what a model happened to say.
+That is the part that has to be reliable — the guardrails, the ask-vs-act
+gate and the step cap are all enforced here, not in the prompt.
+"""
+
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.agent.loop import MAX_STEPS, GenieAgent
+from app.agent.providers import Completion, LLMProvider, ToolCall
+from app.models import Base, Dish, Restaurant, User
+from app.schemas.enums import Diet, VegType
+
+
+class ScriptedProvider(LLMProvider):
+    """Returns a prepared list of completions, one per step."""
+
+    model = "scripted"
+
+    def __init__(self, *completions: Completion):
+        self.script = list(completions)
+        self.calls_seen: list[list[str]] = []
+        self.tools_offered: list[str] = []
+
+    async def complete(self, messages, tools):
+        self.tools_offered = [t["name"] for t in tools]
+        self.calls_seen.append([m.role for m in messages])
+        if self.script:
+            return self.script.pop(0)
+        return Completion(text="Done.")
+
+    def price_per_million(self):
+        return (0.0, 0.0)
+
+
+@pytest_asyncio.fixture
+async def agent_env(monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async with maker() as session:
+        session.add(
+            Restaurant(
+                id="R001",
+                name="Chaat Hub 1",
+                city="Bengaluru",
+                cuisine="South Indian",
+                description="South Indian favourites in Bengaluru, cooked fresh.",
+                lat=13.04221,
+                lng=77.61355,
+                rating=4.7,
+                open_hours="10:00-23:00",
+                is_open=True,
+                price_band=2,
+            )
+        )
+        session.add_all(
+            [
+                Dish(
+                    id="D0001",
+                    restaurant_id="R001",
+                    name="Mysore Masala Dosa",
+                    veg_type=VegType.VEG,
+                    jain_friendly=False,
+                    spice_level=4,
+                    allergens=[],
+                    price=343,
+                    prep_minutes=10,
+                    rating=4.1,
+                ),
+                Dish(
+                    id="D0002",
+                    restaurant_id="R001",
+                    name="Kung Pao Chicken",
+                    veg_type=VegType.NONVEG,
+                    jain_friendly=False,
+                    spice_level=4,
+                    allergens=["peanut", "soy"],
+                    price=286,
+                    prep_minutes=18,
+                    rating=3.3,
+                ),
+            ]
+        )
+        user = User(
+            diet=Diet.VEG,
+            allergens=["peanut"],
+            default_budget=500,
+            city="Bengaluru",
+            address="Bengaluru city centre",
+            lat=12.96801,
+            lng=77.58710,
+            is_eval_user=True,
+        )
+        session.add(user)
+        await session.commit()
+        user_id = user.id
+
+    def fake_maker():
+        return maker
+
+    monkeypatch.setattr("app.db.get_sessionmaker", fake_maker)
+    monkeypatch.setattr("app.mcp_server.server.get_sessionmaker", fake_maker)
+    monkeypatch.setattr("app.mcp_server.auth.get_sessionmaker", fake_maker)
+
+    async with maker() as session:
+        yield await session.get(User, user_id)
+
+    await engine.dispose()
+
+
+# --- the loop sees the real tools -------------------------------------------
+
+
+async def test_the_agent_is_offered_the_same_nine_mcp_tools(agent_env):
+    """Genie gets no private API. Same tools, same schemas, same guardrails."""
+    provider = ScriptedProvider(Completion(text="Hello."))
+    agent = GenieAgent(agent_env, provider)
+    await agent.run_turn("hi there friend", cart_is_empty=True)
+
+    assert set(provider.tools_offered) == {
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart",
+        "remove_from_cart",
+        "preview_order",
+        "place_order",
+        "track_order",
+        "cancel_order",
+    }
+
+
+async def test_a_tool_call_actually_runs_and_is_traced(agent_env):
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0001"})]),
+        Completion(text="Added the dosa."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("add the mysore masala dosa", cart_is_empty=True)
+
+    assert result.reply == "Added the dosa."
+    assert len(result.trace) == 1
+    assert result.trace[0].tool == "add_to_cart"
+    assert result.trace[0].ok is True
+    assert result.trace[0].latency_ms >= 0
+
+
+# --- guardrails still apply to our own agent --------------------------------
+
+
+async def test_the_agent_cannot_add_the_users_allergen(agent_env):
+    """The whole point of Genie going through MCP: no privileged path."""
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0002"})]),
+        Completion(text="That one has peanuts, so I skipped it."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("add the kung pao chicken", cart_is_empty=True)
+
+    assert result.trace[0].ok is False
+    assert result.trace[0].error_code == "ALLERGEN_CONFLICT"
+
+
+async def test_place_order_without_a_preview_is_refused(agent_env):
+    provider = ScriptedProvider(
+        Completion(
+            text="",
+            tool_calls=[ToolCall("place_order", {"confirmation_id": "made-up"})],
+        ),
+        Completion(text="I need to show you the cart first."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("just order it already", cart_is_empty=False)
+
+    assert result.trace[0].ok is False
+    assert result.trace[0].error_code == "CONFIRMATION_INVALID"
+
+
+# --- the ask-vs-act gate, enforced at dispatch ------------------------------
+
+
+async def test_mutating_tools_are_blocked_on_an_ambiguous_turn(agent_env):
+    """D7. Even if the model ignores the instruction and calls the tool, the
+    loop refuses it — the gate is dispatch-level, not advisory."""
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0001"})]),
+        Completion(text="Two of what? Your cart is empty."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("make it two", cart_is_empty=True)
+
+    assert result.trace[0].blocked_by_policy is True
+    assert result.trace[0].error_code == "CLARIFICATION_REQUIRED"
+    assert result.asked_question is True
+
+
+async def test_nothing_reached_the_cart_on_a_blocked_turn(agent_env):
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0001"})]),
+        Completion(text="What would you like?"),
+    )
+    agent = GenieAgent(agent_env, provider)
+    await agent.run_turn("something nice", cart_is_empty=True)
+
+    checker = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("view_cart", {})]),
+        Completion(text="Empty."),
+    )
+    verifier = GenieAgent(agent_env, checker)
+    result = await verifier.run_turn("show me my cart", cart_is_empty=True)
+    assert result.trace[0].ok is True
+
+
+async def test_lookups_are_not_blocked_while_clarifying(agent_env):
+    """Search is how ambiguity gets resolved, so it must stay available."""
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("search_restaurants", {"limit": 2})]),
+        Completion(text="What sort of thing are you after?"),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("something nice", cart_is_empty=True)
+
+    assert result.trace[0].blocked_by_policy is False
+    assert result.trace[0].ok is True
+
+
+async def test_the_gate_reopens_once_the_request_is_clear(agent_env):
+    agent = GenieAgent(agent_env, ScriptedProvider(Completion(text="What would you like?")))
+    await agent.run_turn("something nice", cart_is_empty=True)
+    assert agent.consecutive_ambiguous_turns == 1
+
+    agent.provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0001"})]),
+        Completion(text="Added."),
+    )
+    result = await agent.run_turn("a mysore masala dosa please", cart_is_empty=True)
+    assert result.trace[0].blocked_by_policy is False
+    assert agent.consecutive_ambiguous_turns == 0
+
+
+# --- the step cap -----------------------------------------------------------
+
+
+async def test_a_runaway_loop_stops_and_says_so(agent_env):
+    """A model that keeps calling tools would burn a free-tier quota and take
+    the whole eval run down with it."""
+    forever = [
+        Completion(text="", tool_calls=[ToolCall("view_cart", {})]) for _ in range(MAX_STEPS + 5)
+    ]
+    provider = ScriptedProvider(*forever)
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("show me the cart over and over", cart_is_empty=True)
+
+    assert result.stopped_on_step_cap is True
+    assert len(result.trace) == MAX_STEPS
+    assert result.reply, "it must still say something to the user"
+
+
+# --- accounting -------------------------------------------------------------
+
+
+async def test_tokens_and_latency_are_recorded_for_the_eval_table(agent_env):
+    provider = ScriptedProvider(
+        Completion(
+            text="", tool_calls=[ToolCall("view_cart", {})], prompt_tokens=120, completion_tokens=30
+        ),
+        Completion(text="Your cart is empty.", prompt_tokens=200, completion_tokens=15),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("what's in my cart", cart_is_empty=True)
+
+    assert result.prompt_tokens == 320
+    assert result.completion_tokens == 45
+    assert result.latency_ms >= 0
+
+
+async def test_a_tool_that_raises_becomes_a_refusal_not_a_crash(agent_env):
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("get_menu", {"restaurant_id": None})]),
+        Completion(text="Sorry, that didn't work."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    result = await agent.run_turn("show me the menu", cart_is_empty=True)
+
+    assert result.trace[0].ok is False
+    assert result.reply
+
+
+@pytest.mark.parametrize("text", ["yes", "go ahead"])
+async def test_an_affirmative_never_blocks_the_order(agent_env, text):
+    """confirm_before_order depends on "yes" reaching place_order."""
+    agent = GenieAgent(agent_env, ScriptedProvider(Completion(text="…")))
+    agent.consecutive_ambiguous_turns = 2
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("view_cart", {})]),
+        Completion(text="Placing it now."),
+    )
+    agent.provider = provider
+    result = await agent.run_turn(text, cart_is_empty=False)
+    assert result.trace[0].blocked_by_policy is False
