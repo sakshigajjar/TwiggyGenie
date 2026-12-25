@@ -1,0 +1,51 @@
+"""FastAPI entrypoint.
+
+Vercel looks for a `FastAPI` instance named `app`; `pyproject.toml` points at
+`app.main:app`. One process serves the REST API, `/mcp` and (later) the Genie
+chat, which is decision D6 — one URL to keep alive, and no CORS between the
+UI and the API.
+
+Deliberately no top-level middleware: Vercel keeps static files inside the
+function instead of promoting them to the CDN when a FastAPI app has any, and
+the Genie build will be served from here.
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import eval as eval_router
+from app.config import get_settings
+
+settings = get_settings()
+
+app = FastAPI(
+    title="Twiggy Genie",
+    description="Order food from any AI assistant over MCP.",
+    version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    # MCP's Streamable HTTP transport reads this header on the client side; a
+    # browser cannot see it unless it is explicitly exposed.
+    expose_headers=["Mcp-Session-Id"],
+)
+
+app.include_router(eval_router.router)
+
+
+@app.get("/healthz", tags=["ops"], summary="Liveness probe")
+async def healthz() -> dict[str, str]:
+    """Cheap and dependency-free.
+
+    Deliberately does **not** touch the database: this answers "is the
+    function up", and a health check that wakes a scale-to-zero Postgres on
+    every call would burn the compute allowance it is meant to protect.
+    """
+    return {"status": "ok"}

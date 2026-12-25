@@ -17,8 +17,11 @@ from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.db import get_session
+from app.main import app as fastapi_app
 from app.models import Base
 
 
@@ -32,6 +35,26 @@ async def session() -> AsyncIterator[AsyncSession]:
     async with maker() as s:
         yield s
     await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    """The real FastAPI app, wired to the test session.
+
+    Overriding `get_session` rather than the engine means the routes under
+    test are the routes that ship — only the database underneath is swapped.
+    The test holds the same session the request does, so it can assert on
+    rows the endpoint just wrote without a second connection.
+    """
+
+    async def override() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    fastapi_app.dependency_overrides[get_session] = override
+    transport = ASGITransport(app=fastapi_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http_client:
+        yield http_client
+    fastapi_app.dependency_overrides.clear()
 
 
 @pytest.fixture

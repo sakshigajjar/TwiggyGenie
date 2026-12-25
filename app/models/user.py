@@ -75,6 +75,12 @@ class ApiToken(Base):
     created_at: Mapped[datetime] = created_at_column()
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    #: Null means it never expires (a signed-up user's own token). Eval tokens
+    #: get 7 days (D13): submission is 27 Dec and the link must work into
+    #: January, so a short-lived token would 401 during grading and look
+    #: exactly like a broken MCP server.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     #: Set instead of deleting, so a revoked token leaves an audit trail.
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
