@@ -444,6 +444,11 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   border: 1px solid var(--line-strong) !important; padding: 0 13px !important;
   display: grid; place-items: center;
 }
+/* `display: grid` above beats the UA stylesheet's `[hidden] { display: none }`,
+   so the button appeared on browsers with no speech support and did nothing
+   when clicked — every listener is inside the feature check. The attribute
+   has to win. */
+.mic[hidden] { display: none !important; }
 .mic:hover:not(:disabled) { color: var(--marigold) !important; border-color: var(--marigold) !important; }
 .mic[aria-pressed="true"] {
   color: var(--marigold-ink) !important; background: var(--nonveg) !important;
@@ -928,6 +933,7 @@ async function refreshCart() {
 
 function setBusy(busy) {
   input.disabled = sendBtn.disabled = busy;
+  if (micBtn) micBtn.disabled = busy;
   for (const b of document.querySelectorAll(".suggestion")) b.disabled = busy;
   if (!busy) input.focus();
 }
@@ -1034,37 +1040,77 @@ if (SpeechRecognition) {
   recogniser.interimResults = true;
   recogniser.continuous = false;
 
-  let finalText = "";
+  // Truthful rather than optimistic. The button used to go red the instant
+  // it was clicked, so if the mic never actually opened the UI claimed to be
+  // listening while nothing was recorded, and the state never reset.
+  let listening = false;
+  const setListening = (on) => {
+    listening = on;
+    micBtn.setAttribute("aria-pressed", String(on));
+  };
+
+  let typed = "";
+  recogniser.addEventListener("start", () => setListening(true));
+
   recogniser.addEventListener("result", (event) => {
+    let finalText = "";
     let interim = "";
-    finalText = "";
     for (const result of event.results) {
       if (result.isFinal) finalText += result[0].transcript;
       else interim += result[0].transcript;
     }
-    input.value = (finalText + interim).trim();
+    // Append rather than overwrite: dictating after typing half a sentence
+    // used to silently delete what was already there.
+    input.value = `${typed} ${finalText}${interim}`.trim();
   });
+
   recogniser.addEventListener("end", () => {
-    micBtn.setAttribute("aria-pressed", "false");
+    setListening(false);
     const said = input.value.trim();
-    // Speaking a request implies wanting one back.
-    if (said) { speakReplies = true; send(said); }
-  });
-  recogniser.addEventListener("error", (event) => {
-    micBtn.setAttribute("aria-pressed", "false");
-    if (event.error !== "aborted" && event.error !== "no-speech") {
-      add("notice", `Could not hear that (${event.error}). Type it instead.`);
+    if (!said) {
+      add("notice", "I didn't catch anything — try again, or just type it.");
+      return;
     }
+    speakReplies = true;  // speaking a request implies wanting one back
+    send(said);
+  });
+
+  recogniser.addEventListener("error", (event) => {
+    setListening(false);
+    if (event.error === "aborted") return;
+    const reason = {
+      "not-allowed": "Microphone access is blocked. Allow it for this site in the address bar, then try again.",
+      "service-not-allowed": "This browser won't allow speech recognition here. Type it instead.",
+      "no-speech": "I didn't hear anything. Try again, or just type it.",
+      "audio-capture": "No microphone found. Type it instead.",
+      network: "Speech recognition needs a network connection. Type it instead.",
+    }[event.error];
+    add("notice", reason || `Dictation failed (${event.error}). Type it instead.`);
   });
 
   micBtn.addEventListener("click", () => {
-    if (micBtn.getAttribute("aria-pressed") === "true") { recogniser.stop(); return; }
+    if (listening) { recogniser.stop(); return; }
     window.speechSynthesis?.cancel();
-    input.value = "";
-    micBtn.setAttribute("aria-pressed", "true");
-    recogniser.start();
+    typed = input.value.trim();
+    try {
+      recogniser.start();
+    } catch {
+      // start() throws InvalidStateError if the previous session has not
+      // finished tearing down. Without this the button wedged permanently.
+      setListening(false);
+      add("notice", "Dictation is still finishing the last take. Try again in a second.");
+      return;
+    }
+    // If `start` never fires, the mic never opened and no error event is
+    // coming either. Say so rather than sitting there looking armed.
+    setTimeout(() => {
+      if (!listening) {
+        add("notice", "Couldn't open the microphone. Check the site's mic permission, or type it.");
+      }
+    }, 2000);
   });
 }
+
 
 function speak(text) {
   if (!speakReplies || !window.speechSynthesis) return;
