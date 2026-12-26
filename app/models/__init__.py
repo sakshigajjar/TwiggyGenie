@@ -8,11 +8,18 @@ that, so import from here rather than from the individual modules.
 from app.models.base import Base
 from app.models.cart import Cart, CartItem
 from app.models.catalog import Dish, Restaurant
-from app.models.order import Order, OrderConfirmation, OrderEvent, OrderItem
+from app.models.order import (
+    BudgetAcknowledgement,
+    Order,
+    OrderConfirmation,
+    OrderEvent,
+    OrderItem,
+)
 from app.models.user import ApiToken, User
 
 __all__ = [
     "ApiToken",
+    "BudgetAcknowledgement",
     "Base",
     "Cart",
     "CartItem",

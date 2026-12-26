@@ -184,3 +184,40 @@ class OrderItem(Base):
     unit_price: Mapped[int] = mapped_column(Integer, nullable=False)
 
     order: Mapped[Order] = relationship(back_populates="items")
+
+
+class BudgetAcknowledgement(Base):
+    """Proof that a high-value amount was actually shown to the user.
+
+    The Rs 2000 re-ask was a two-call protocol — refuse once, succeed when the
+    caller passes `acknowledge_budget=True`. But that flag is a tool argument
+    the *model* controls, so an agent could set it on the very first call and
+    skip the gate. An eval run did exactly that: it previewed a Rs 2,860 cart
+    with `acknowledge_budget=True` and only then told the user the amount.
+
+    So the acknowledgement is no longer a claim, it is a reference. The server
+    records a row when it refuses, and only honours an acknowledgement that
+    matches one — same user, same exact cart, still fresh. You cannot
+    acknowledge a number you were never shown, because there is no row for it.
+
+    Same shape as `order_confirmations`: state the server owns, not a boolean
+    the caller asserts.
+    """
+
+    __tablename__ = "budget_acknowledgements"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    #: The exact cart the amount was quoted for. Change the cart and the
+    #: acknowledgement no longer applies — the user agreed to Rs 2,860, not to
+    #: "whatever this becomes".
+    cart_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    #: When the server refused and told the caller the amount.
+    refused_at: Mapped[datetime] = created_at_column()
+    #: When the caller came back having told the user. Null until then.
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

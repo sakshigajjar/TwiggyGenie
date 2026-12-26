@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.guardrails import Verdict, check_budget, check_dish_for_user
 from app.models import (
+    BudgetAcknowledgement,
     Cart,
     CartItem,
     Dish,
@@ -138,19 +139,28 @@ async def preview_order(
             items=items,
         )
 
-    budget = check_budget(totals.subtotal, acknowledged=acknowledge_budget)
-    if not budget.allowed:
-        return PreviewResult(
-            verdict=budget,
-            totals=totals,
-            items=items,
-            requires_high_value_confirm=True,
+    fingerprint = cart_fingerprint(cart, items, totals.subtotal)
+
+    if totals.subtotal > settings_ceiling():
+        acknowledged = await _consume_budget_acknowledgement(
+            session, user, fingerprint, acknowledge_budget
         )
+        if not acknowledged:
+            # Record that we showed them the number. Without this row a later
+            # `acknowledge_budget=True` has nothing to refer to, so a caller
+            # cannot acknowledge an amount it was never told.
+            await _record_budget_refusal(session, user, fingerprint, totals.subtotal)
+            return PreviewResult(
+                verdict=check_budget(totals.subtotal, acknowledged=False),
+                totals=totals,
+                items=items,
+                requires_high_value_confirm=True,
+            )
 
     settings = get_settings()
     confirmation = OrderConfirmation(
         user_id=user.id,
-        cart_fingerprint=cart_fingerprint(cart, items, totals.subtotal),
+        cart_fingerprint=fingerprint,
         subtotal=totals.subtotal,
         requires_high_value_confirm=totals.subtotal > settings.budget_reask_ceiling,
         expires_at=datetime.now(UTC) + timedelta(seconds=settings.confirmation_ttl_seconds),
@@ -173,6 +183,68 @@ async def preview_order(
         requires_high_value_confirm=confirmation.requires_high_value_confirm,
         warnings=warnings,
     )
+
+
+def settings_ceiling() -> int:
+    return get_settings().budget_reask_ceiling
+
+
+async def _record_budget_refusal(
+    session: AsyncSession, user: User, fingerprint: str, subtotal: int
+) -> None:
+    """Note that the server quoted this amount and refused.
+
+    Re-used rather than duplicated when the same cart is previewed twice, so
+    a caller cannot stack up rows by retrying.
+    """
+    existing = await session.scalar(
+        select(BudgetAcknowledgement).where(
+            BudgetAcknowledgement.user_id == user.id,
+            BudgetAcknowledgement.cart_fingerprint == fingerprint,
+            BudgetAcknowledgement.acknowledged_at.is_(None),
+        )
+    )
+    if existing is None:
+        session.add(
+            BudgetAcknowledgement(user_id=user.id, cart_fingerprint=fingerprint, subtotal=subtotal)
+        )
+        await session.commit()
+
+
+async def _consume_budget_acknowledgement(
+    session: AsyncSession, user: User, fingerprint: str, claimed: bool
+) -> bool:
+    """Is this acknowledgement real?
+
+    `acknowledge_budget=True` is a claim by the caller, and the caller may be
+    a model that set it on its very first call — an eval run did exactly
+    that, previewing Rs 2,860 with the flag already on and only then telling
+    the user. So the claim is checked against a refusal the server actually
+    issued, for this user and this exact cart, still within the TTL.
+
+    One statement, same reasoning as the confirmation consume: zero rows
+    means the acknowledgement was invented.
+    """
+    if not claimed:
+        return False
+
+    cutoff = datetime.now(UTC) - timedelta(seconds=get_settings().confirmation_ttl_seconds)
+    result = await session.execute(
+        update(BudgetAcknowledgement)
+        .where(
+            BudgetAcknowledgement.user_id == user.id,
+            BudgetAcknowledgement.cart_fingerprint == fingerprint,
+            BudgetAcknowledgement.acknowledged_at.is_(None),
+            BudgetAcknowledgement.refused_at > cutoff,
+        )
+        .values(acknowledged_at=datetime.now(UTC))
+        .returning(BudgetAcknowledgement.id)
+        .execution_options(synchronize_session=False)
+    )
+    found = result.scalar_one_or_none() is not None
+    if found:
+        await session.commit()
+    return found
 
 
 async def _consume_confirmation(

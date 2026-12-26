@@ -273,6 +273,10 @@ async def test_high_value_order_still_needs_the_ack_at_place_time(shop, session)
     """The flag rides on the row, so this holds with no prompt involved."""
     user = await _user(session)
     await add_to_cart(session, user, "D0003", quantity=5)
+    # The first preview must be refused before an acknowledgement means
+    # anything — this test used to skip straight to acknowledge_budget=True,
+    # which encoded the very hole that is now closed.
+    await preview_order(session, user)
     preview = await preview_order(session, user, acknowledge_budget=True)
 
     verdict, order = await place_order(session, user, str(preview.confirmation.id))
@@ -423,3 +427,69 @@ async def test_cancel_is_refused_once_out_for_delivery(shop, session):
     verdict, _ = await cancel_order(session, user, str(order.id))
     assert verdict.code == ErrorCode.NOT_CANCELLABLE
     assert "cancelled" in verdict.message.lower()
+
+
+# --- the Rs 2000 acknowledgement cannot be self-asserted --------------------
+
+
+async def test_acknowledge_budget_on_the_first_call_is_not_honoured(shop, session):
+    """The hole an eval run found: an agent set acknowledge_budget=True on its
+    very first preview, so the user was told the amount *after* the gate had
+    already been passed. The flag is now checked against a refusal the server
+    actually issued."""
+    user = await _user(session)
+    await add_to_cart(session, user, "D0003", quantity=5)  # Rs 2500
+
+    sneaky = await preview_order(session, user, acknowledge_budget=True)
+    assert not sneaky.verdict.allowed, "a first-call acknowledgement is a claim, not proof"
+    assert sneaky.verdict.code == ErrorCode.BUDGET_EXCEEDED
+    assert sneaky.confirmation is None
+
+
+async def test_acknowledgement_works_only_after_the_server_refused(shop, session):
+    user = await _user(session)
+    await add_to_cart(session, user, "D0003", quantity=5)
+
+    first = await preview_order(session, user)
+    assert not first.verdict.allowed
+
+    second = await preview_order(session, user, acknowledge_budget=True)
+    assert second.verdict.allowed, second.verdict.message
+    assert second.confirmation.requires_high_value_confirm is True
+
+
+async def test_an_acknowledgement_is_single_use(shop, session):
+    """Acknowledging once must not license every later high-value cart."""
+    user = await _user(session)
+    await add_to_cart(session, user, "D0003", quantity=5)
+    await preview_order(session, user)
+    assert (await preview_order(session, user, acknowledge_budget=True)).verdict.allowed
+
+    # Same cart again: the row is spent, so this must refuse afresh.
+    again = await preview_order(session, user, acknowledge_budget=True)
+    assert not again.verdict.allowed
+    assert again.verdict.code == ErrorCode.BUDGET_EXCEEDED
+
+
+async def test_an_acknowledgement_does_not_carry_to_a_different_cart(shop, session):
+    """They agreed to Rs 2500, not to 'whatever this becomes'."""
+    user = await _user(session)
+    await add_to_cart(session, user, "D0003", quantity=5)
+    await preview_order(session, user)
+
+    await add_to_cart(session, user, "D0001", quantity=3)  # cart changed
+
+    result = await preview_order(session, user, acknowledge_budget=True)
+    assert not result.verdict.allowed
+    assert result.verdict.code == ErrorCode.BUDGET_EXCEEDED
+
+
+async def test_one_users_acknowledgement_is_useless_to_another(shop, session):
+    alice = await _user(session)
+    bob = await _user(session)
+    await add_to_cart(session, alice, "D0003", quantity=5)
+    await preview_order(session, alice)
+
+    await add_to_cart(session, bob, "D0003", quantity=5)
+    result = await preview_order(session, bob, acknowledge_budget=True)
+    assert not result.verdict.allowed
