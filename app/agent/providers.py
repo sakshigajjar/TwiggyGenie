@@ -20,6 +20,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent.limits import limits_for
 from app.config import get_settings
 
 
@@ -87,7 +88,11 @@ class _RateLimiter:
         self._next_allowed = 0.0
 
     async def wait(self) -> None:
-        rpm = get_settings().llm_requests_per_minute
+        settings = get_settings()
+        # The configured value is a ceiling, not the truth. If we know the
+        # model's published per-minute limit, honour whichever is stricter.
+        known = limits_for(settings.llm_provider, settings.llm_model).requests_per_minute
+        rpm = min(settings.llm_requests_per_minute, known)
         if rpm <= 0:
             return
         gap = 60.0 / rpm

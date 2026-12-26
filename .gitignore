@@ -41,3 +41,6 @@ Thumbs.db
 .vercel
 .env*
 !.env.example
+
+# Local tally of model requests spent per day. Machine-specific, not shared.
+evals/results/.budget.json

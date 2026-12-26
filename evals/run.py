@@ -31,6 +31,9 @@ from pathlib import Path
 
 import httpx
 
+from evals.budget import check as budget_check
+from evals.budget import plan as budget_plan
+from evals.budget import record as budget_record
 from evals.checkers import Transcript, Turn, score
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -247,6 +250,11 @@ async def main() -> int:
     parser.add_argument("--concurrency", type=int, default=2, help="Keep low for free-tier limits")
     parser.add_argument("--out", default=str(RESULTS))
     parser.add_argument(
+        "--ignore-budget",
+        action="store_true",
+        help="Run even if the daily ledger says it cannot finish. Rarely the right call.",
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="latest",
@@ -282,8 +290,25 @@ async def main() -> int:
 
     from app.config import get_settings
 
-    model = get_settings().llm_model
-    print(f"running {len(intents)} intents against {target}  [model {model}]\n")
+    settings = get_settings()
+    model = settings.llm_model
+    provider = settings.llm_provider
+
+    wanted = len(todo)
+    allowed, why = budget_plan(provider, model, wanted)
+    print(f"  budget: {why}")
+    if not args.ignore_budget:
+        if allowed == 0:
+            print("  refusing to start — nothing would complete.")
+            return 1
+        todo = todo[:allowed]
+    if not args.local:
+        # The deployed function uses the same key a grader's live demo needs.
+        print(
+            "  note: this spends the DEPLOYED key, the one graders use. "
+            "Prefer --local with a separate key."
+        )
+    print(f"running {len(todo)} intents against {target}  [model {model}]\n")
 
     semaphore = asyncio.Semaphore(args.concurrency)
     started = time.perf_counter()
@@ -338,6 +363,11 @@ async def main() -> int:
     skipped = len(intents) - len(rows)
     if skipped:
         print(f"\n  {skipped} of {len(intents)} intents never ran (quota). Re-run with --resume.")
+
+    spent = sum(r["transcript"].tool_count() + 1 for r in rows if not r.get("carried"))
+    budget_record(provider, model, spent)
+    left = budget_check(provider, model)
+    print(f"  budget: {left.spent}/{left.allowed} used today, {left.intents_left} intents left")
 
     elapsed = time.perf_counter() - started
     return _report(rows, model, target, elapsed, Path(args.out))
