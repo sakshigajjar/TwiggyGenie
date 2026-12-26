@@ -67,6 +67,28 @@ STYLE
 """
 
 
+def confirm_instruction(confirmation_id: str, subtotal: int) -> str:
+    """What to do on a turn where the user said yes to a live preview.
+
+    This exists because of a real order. The user previewed one Chilli Paneer
+    at Rs 272, said "YES", and the agent re-ran search, called add_to_cart
+    again (which defaults to mode="add"), re-previewed, and placed 2x for
+    Rs 544. Every tool behaved correctly; the confirmation gate even bound
+    the *new* cart honestly. The agent had simply rebuilt the order it was
+    being asked to confirm.
+
+    So the cart tools are blocked at dispatch for this turn and the id is
+    handed over directly. A yes can only mean one thing now.
+    """
+    return (
+        f"THIS TURN: the user said yes to the preview you already showed them. "
+        f"Call place_order with confirmation_id={confirmation_id} and nothing "
+        f"else. The cart is already correct at Rs {subtotal} — do NOT search, "
+        f"do NOT add anything, do NOT preview again. add_to_cart, "
+        f"remove_from_cart and preview_order are blocked this turn."
+    )
+
+
 def language_instruction(hinglish: bool) -> str:
     """Which language this turn's reply must be in.
 

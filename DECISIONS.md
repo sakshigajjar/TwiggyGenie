@@ -538,6 +538,56 @@ with no upside; this reaches the agent as context, the way the profile does.
 
 ---
 
+## D20 — A "yes" places the preview; it cannot rebuild it
+
+**Decided 26 Dec, from a real order.** On a turn where the user says yes and
+a live confirmation exists, `add_to_cart`, `remove_from_cart` and
+`preview_order` are blocked at dispatch. Only `place_order` survives, and the
+confirmation id is handed to the model directly.
+
+**What happened.** I previewed one Chilli Paneer at Rs 272 and typed "YES".
+The agent re-ran `search_restaurants`, called `add_to_cart` again — which
+defaults to `mode="add"` — re-previewed, and placed **2x for Rs 544**.
+
+Every component behaved correctly. `add_to_cart` added, as asked. The
+confirmation gate bound a fingerprint, and because the agent re-previewed
+*after* mutating, the fingerprint it checked was honest. D3's single-use
+ticket was never reused or replayed. The agent had simply rebuilt the order
+it was being asked to confirm, and the gate has no way to know that the cart
+it is binding is not the cart the human said yes to.
+
+So the hole was never in the confirmation system — it was in the one gap the
+confirmation system cannot see: **between the preview the user read and the
+preview the agent later minted.** A fingerprint proves the cart has not
+changed since the preview. It cannot prove the preview is the one the human
+answered.
+
+**Why this goes in code and not the prompt.** Third time. The budget needed
+`extract_budget` because asking the model to pass `max_subtotal` was not
+enough (D17 era). The reply language needed `looks_hinglish` because asking
+it to mirror the user was not enough. This needed a dispatch block because
+asking it to just place the order would not be enough either. A prompt is a
+hint; a function is a guarantee, and this one is about money.
+
+**Rejected — detect it server-side instead.** Tempting, because a server rule
+also protects a grader connecting straight to `/mcp`. But add → preview →
+add → preview → place is a *legitimate* MCP sequence; a direct caller
+changing its mind is not an attack. The server cannot see which preview a
+human answered, because the server never saw the human. This is genuinely an
+agent-layer problem and pretending otherwise would break honest callers.
+
+**Rejected — make `add_to_cart` default to `mode="set"`.** It would have
+stopped this exact doubling, and it is the wrong lesson: the agent would
+still have rebuilt the cart, just at the right quantity, and "make it two"
+would have silently broken. The defect is re-deciding after a yes, not the
+arithmetic.
+
+**Rejected — leave it and tighten the prompt.** The failure is a user being
+charged double what they agreed to. That is the one class of bug that must
+not be left to a hint.
+
+---
+
 ## D8 — LLM provider: Gemini, behind a one-line seam
 
 **Decided 26 Dec: `gemini-2.5-flash` via `google-genai`, behind a provider

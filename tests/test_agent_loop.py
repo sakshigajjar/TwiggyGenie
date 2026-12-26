@@ -347,3 +347,66 @@ async def test_a_budget_the_model_passes_itself_is_respected(agent_env):
     agent = GenieAgent(agent_env, provider)
     result = await agent.run_turn("a dessert under 150", cart_is_empty=True)
     assert result.trace[0].arguments["max_subtotal"] == 120, "the model's value wins"
+
+
+# --- a yes places the preview, it does not rebuild it -----------------------
+
+
+async def test_a_confirming_turn_cannot_change_the_cart(agent_env):
+    """The Chilli Paneer bug, reproduced.
+
+    One dish is in the cart and previewed. The user says YES. The model —
+    exactly as the real one did — tries to search, re-add and re-preview
+    before placing. Every cart tool must bounce, and the order that lands
+    must be the one the user actually agreed to.
+    """
+    provider = ScriptedProvider(
+        Completion(
+            text="",
+            tool_calls=[
+                ToolCall("search_restaurants", {"query": "Mysore Masala Dosa"}),
+                ToolCall("add_to_cart", {"dish_id": "D0001"}),
+                ToolCall("preview_order", {}),
+            ],
+        ),
+        Completion(text="Order placed."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    agent.pending_confirmation = ("f6887bc8-e0e8-4f7c-8a2d-457e5e39a134", 343)
+
+    result = await agent.run_turn("YES", cart_is_empty=False)
+
+    by_tool = {e.tool: e for e in result.trace}
+    assert by_tool["add_to_cart"].blocked_by_policy is True
+    assert by_tool["add_to_cart"].error_code == "CONFIRMED_CART_LOCKED"
+    assert by_tool["preview_order"].blocked_by_policy is True
+    # Reading is still fine; it is mutating the agreed cart that is not.
+    assert by_tool["search_restaurants"].blocked_by_policy is False
+
+
+async def test_place_order_is_never_the_thing_that_gets_blocked(agent_env):
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("place_order", {"confirmation_id": "nope"})]),
+        Completion(text="Done."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    agent.pending_confirmation = ("f6887bc8-e0e8-4f7c-8a2d-457e5e39a134", 343)
+
+    result = await agent.run_turn("yes", cart_is_empty=False)
+    entry = next(e for e in result.trace if e.tool == "place_order")
+    assert entry.blocked_by_policy is False  # it ran and failed on its own terms
+
+
+async def test_with_nothing_previewed_a_yes_still_builds_normally(agent_env):
+    """ "Yes" to a suggestion that was never previewed must not lock the cart,
+    or the agent could never act on "yes, the dosa sounds good"."""
+    provider = ScriptedProvider(
+        Completion(text="", tool_calls=[ToolCall("add_to_cart", {"dish_id": "D0001"})]),
+        Completion(text="Added."),
+    )
+    agent = GenieAgent(agent_env, provider)
+    assert agent.pending_confirmation is None
+
+    result = await agent.run_turn("yes please", cart_is_empty=True)
+    assert result.trace[0].blocked_by_policy is False
+    assert result.trace[0].ok is True

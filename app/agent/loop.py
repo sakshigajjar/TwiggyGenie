@@ -25,8 +25,21 @@ from typing import Any
 from fastmcp import Client
 
 from app.agent.cards import cards_for_ui
-from app.agent.policy import Action, blocked_tools, decide, extract_budget, looks_hinglish
-from app.agent.prompt import SYSTEM_PROMPT, language_instruction, profile_block, turn_instruction
+from app.agent.policy import (
+    Action,
+    blocked_tools,
+    decide,
+    extract_budget,
+    is_affirmative,
+    looks_hinglish,
+)
+from app.agent.prompt import (
+    SYSTEM_PROMPT,
+    confirm_instruction,
+    language_instruction,
+    profile_block,
+    turn_instruction,
+)
 from app.agent.providers import LLMProvider, Message, get_provider
 from app.mcp_server.auth import acting_as
 from app.mcp_server.server import mcp
@@ -175,6 +188,9 @@ class GenieAgent:
         self.usuals: list = []
         #: Hour-and-weather context, set by the caller. See services/suggestions.
         self.moment: str | None = None
+        #: (id, subtotal) of a live preview the user can say yes to. Set by
+        #: the caller from app.services.orders.live_confirmation.
+        self.pending_confirmation: tuple[str, int] | None = None
 
     async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
         """One user message in, one reply out, with every tool call recorded."""
@@ -187,7 +203,11 @@ class GenieAgent:
             self.consecutive_ambiguous_turns,
             has_order_history=bool(self.usuals),
         )
-        blocked = blocked_tools(decision)
+        # A yes against a live preview is its own kind of turn: the cart is
+        # already what the user agreed to, so the only thing left to do is
+        # place it. Blocking the cart tools makes that structural.
+        confirming = is_affirmative(text) and self.pending_confirmation is not None
+        blocked = blocked_tools(decision, confirming=confirming)
         self.stated_budget = extract_budget(text) or self.stated_budget
 
         result = TurnResult(reply="")
@@ -203,7 +223,14 @@ class GenieAgent:
         if self.moment:
             messages.append(Message(role="system", content=self.moment))
         messages += [
-            Message(role="system", content=turn_instruction(decision)),
+            Message(
+                role="system",
+                content=(
+                    confirm_instruction(*self.pending_confirmation)
+                    if confirming
+                    else turn_instruction(decision)
+                ),
+            ),
             Message(role="system", content=language_instruction(looks_hinglish(text))),
             *self.history,
         ]
@@ -238,7 +265,7 @@ class GenieAgent:
                     self.history.append(assistant)
 
                     for call in completion.tool_calls:
-                        entry, payload = await self._dispatch(client, call, blocked)
+                        entry, payload = await self._dispatch(client, call, blocked, confirming)
                         result.trace.append(entry)
                         tool_message = Message(
                             role="tool",
@@ -265,27 +292,31 @@ class GenieAgent:
         result.latency_ms = int((time.perf_counter() - started) * 1000)
         return result
 
-    async def _dispatch(self, client: Client, call, blocked: frozenset[str]):
+    async def _dispatch(self, client: Client, call, blocked: frozenset[str], confirming=False):
         """Call one tool, or refuse it because the policy gate says so."""
         started = time.perf_counter()
+        blocked_reason = (
+            "Blocked: the user already confirmed this exact cart. Call "
+            "place_order with the confirmation id you were given — do not "
+            "rebuild the order they just agreed to."
+            if confirming
+            else "Blocked: the request is still ambiguous. Ask the user one short question first."
+        )
 
         if call.name in blocked:
             # D7: the model was told these were unavailable this turn. If it
             # tries anyway it gets a refusal, not a side effect.
             payload = {
                 "ok": False,
-                "error_code": "CLARIFICATION_REQUIRED",
-                "error_message": (
-                    "Blocked: the request is still ambiguous. Ask the user one "
-                    "short question first."
-                ),
+                "error_code": "CONFIRMED_CART_LOCKED" if confirming else "CLARIFICATION_REQUIRED",
+                "error_message": blocked_reason,
             }
             return (
                 TraceEntry(
                     tool=call.name,
                     arguments=call.arguments,
                     ok=False,
-                    error_code="CLARIFICATION_REQUIRED",
+                    error_code="CONFIRMED_CART_LOCKED" if confirming else "CLARIFICATION_REQUIRED",
                     error_message=payload["error_message"],
                     latency_ms=0,
                     blocked_by_policy=True,

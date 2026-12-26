@@ -21,6 +21,7 @@ from app.agent.providers import Message
 from app.api.deps import SessionDep
 from app.services.auth import user_for_token
 from app.services.cart import load_cart
+from app.services.orders import live_confirmation
 from app.services.preferences import usual_orders
 from app.services.suggestions import for_user
 
@@ -104,6 +105,12 @@ async def chat(
     # The weather call is bounded and falls back to None, so the worst case
     # here is two seconds and a context block with only the hour in it.
     _, _, agent.moment = await for_user(user)
+    # What a "yes" this turn would refer to. The loop blocks the cart tools
+    # when both are present, so a confirmation can only ever be placed, never
+    # rebuilt underneath the user.
+    pending = await live_confirmation(session, user)
+    if pending is not None:
+        agent.pending_confirmation = (str(pending.id), pending.subtotal)
     agent.history = [Message(role=t.role, content=t.content) for t in body.history]
     agent.consecutive_ambiguous_turns = body.ambiguous_turns
 

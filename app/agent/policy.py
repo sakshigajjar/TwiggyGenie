@@ -236,8 +236,26 @@ def extract_budget(text: str) -> int | None:
     return int(value) if value else None
 
 
-def blocked_tools(decision: Decision) -> frozenset[str]:
-    """Which tools the loop must refuse to dispatch this turn."""
+#: Everything that changes the cart. On a confirming turn these are blocked
+#: and only `place_order` survives, so "yes" can mean exactly one thing.
+CART_TOOLS = frozenset({"add_to_cart", "remove_from_cart", "preview_order"})
+
+
+def is_affirmative(text: str) -> bool:
+    """Whether this turn is the user saying yes to something already offered."""
+    return bool(_AFFIRMATIVE.match((text or "").strip()))
+
+
+def blocked_tools(decision: Decision, confirming: bool = False) -> frozenset[str]:
+    """Which tools the loop must refuse to dispatch this turn.
+
+    `confirming` is a yes against a live confirmation. It blocks every cart
+    tool, because the only honest reading of "yes" is "place the thing you
+    just showed me" — see the comment on CONFIRM_INSTRUCTION for the
+    production bug that put this here.
+    """
+    if confirming:
+        return CART_TOOLS
     return frozenset() if decision.may_mutate else MUTATING_TOOLS
 
 

@@ -322,6 +322,24 @@ async def _peek_confirmation(
     )
 
 
+async def live_confirmation(session: AsyncSession, user: User) -> OrderConfirmation | None:
+    """The newest unconsumed, unexpired confirmation this user holds.
+
+    What a "yes" refers to. Read-only: `_consume_confirmation` is still the
+    only thing that can spend one.
+    """
+    return await session.scalar(
+        select(OrderConfirmation)
+        .where(
+            OrderConfirmation.user_id == user.id,
+            OrderConfirmation.consumed_at.is_(None),
+            OrderConfirmation.expires_at > datetime.now(UTC),
+        )
+        .order_by(OrderConfirmation.created_at.desc())
+        .limit(1)
+    )
+
+
 async def _explain_consume_failure(
     session: AsyncSession, user: User, confirmation_id: str
 ) -> Verdict:
