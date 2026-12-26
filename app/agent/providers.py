@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -68,6 +69,39 @@ def _is_rate_limited(exc: Exception) -> bool:
     return "429" in text or "resource_exhausted" in text or "rate limit" in text
 
 
+class _RateLimiter:
+    """A process-wide floor on the gap between provider calls.
+
+    Backoff alone was not enough. It reacts *after* a 429, and Gemini’s
+    free tier answers one with "retry in 44s" — so a run that trips the
+    limit spends its time asleep and still loses intents to the retry cap.
+    Pacing underneath the limit is strictly better than recovering from it.
+
+    Deliberately a simple gap rather than a sliding window: the eval harness
+    is the only thing that runs the loop hard enough to matter, and a gap is
+    something I can explain in one sentence.
+    """
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def wait(self) -> None:
+        rpm = get_settings().llm_requests_per_minute
+        if rpm <= 0:
+            return
+        gap = 60.0 / rpm
+        async with self._lock:
+            now = time.monotonic()
+            sleep_for = max(0.0, self._next_allowed - now)
+            self._next_allowed = max(now, self._next_allowed) + gap
+        if sleep_for:
+            await asyncio.sleep(sleep_for)
+
+
+_limiter = _RateLimiter()
+
+
 async def with_retries(call, label: str = "llm"):
     """Retry a provider call on rate limits, with exponential backoff.
 
@@ -77,6 +111,7 @@ async def with_retries(call, label: str = "llm"):
     last: Exception | None = None
     for attempt in range(MAX_RETRIES):
         try:
+            await _limiter.wait()
             return await call()
         except Exception as exc:
             if not _is_rate_limited(exc) or attempt == MAX_RETRIES - 1:

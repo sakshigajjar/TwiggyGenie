@@ -85,6 +85,12 @@ class Settings(BaseSettings):
 
     #: Time-of-day and weather suggestions. Open-Meteo needs no key, so there
     #: is nothing to keep secret and the feature works on a fresh clone.
+    #: Gemini's free tier caps *requests per minute*, not per day: 15 for
+    #: flash-lite. An eval run at concurrency 2 burns that in seconds, which
+    #: is what turned a real run into "33 of 40 errored". 12 leaves headroom
+    #: for the clock skew between us and their counter.
+    llm_requests_per_minute: int = 12
+
     weather_enabled: bool = True
     #: Short on purpose. The suggestion is a nicety; a slow forecast must
     #: never be the reason an order takes an extra two seconds.

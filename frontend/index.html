@@ -145,9 +145,15 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   overflow-y: auto; padding: 22px 20px 8px;
   display: flex; flex-direction: column; gap: 16px;
 }
+/* One measured column rather than everything pinned to the left edge of a
+   wide viewport. Children keep their own alignment inside it, so a user
+   bubble still sits right and a docket still sits left — they just do it
+   against the column instead of against the window. */
+#log > * { width: 100%; max-width: 760px; margin-inline: auto; }
+.hero, .cards, .refused { max-width: 100%; }
 .turn { display: flex; flex-direction: column; gap: 9px; }
 
-.bubble { max-width: 64ch; padding: 10px 14px; }
+.bubble { max-width: min(64ch, 100%); padding: 10px 14px; }
 .bubble.user {
   align-self: flex-end; background: var(--marigold); color: var(--marigold-ink);
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius) var(--radius-lg);
@@ -156,9 +162,13 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .bubble.genie {
   align-self: flex-start; background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius);
-  white-space: pre-wrap;
 }
 .bubble.genie strong { font-weight: 650; }
+.bubble.genie p { margin: 0 0 8px; }
+.bubble.genie p:last-child { margin-bottom: 0; }
+.bubble.genie ul, .bubble.genie ol { margin: 0 0 8px; padding-left: 20px; }
+.bubble.genie li { margin: 2px 0; }
+.bubble.genie li::marker { color: var(--ink-faint); }
 .notice {
   align-self: flex-start; font-size: 13px; color: var(--refused);
   border-left: 2px solid var(--refused); padding-left: 10px;
@@ -468,6 +478,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   @keyframes pulse { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
 }
 </style>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23cc6b00'/%3E%3Ctext x='16' y='23' font-size='20' font-family='system-ui,sans-serif' font-weight='700' fill='white' text-anchor='middle'%3ETG%3C/text%3E%3C/svg%3E">
 </head>
 <body>
 
@@ -609,6 +620,52 @@ function el(tag, cls, text, children) {
 }
 
 const VEG_LABEL = { veg: "veg", egg: "egg", nonveg: "non-veg" };
+
+/* The model writes markdown — **bold**, "- " bullets, "1." lists — and the
+   bubble was printing it verbatim, asterisks and all. This renders the four
+   things it actually emits and ignores everything else.
+
+   Still no innerHTML. Dish names arrive inside this text, so markup is
+   *constructed*, never parsed out of the string. A dataset name containing
+   "<b>" renders as those five characters, which is the point. */
+function renderMarkdown(target, text) {
+  const inline = (line, into) => {
+    // Split on **bold** and drop stray inline markers the model leaves behind.
+    for (const [i, part] of line.split(/\*\*/).entries()) {
+      if (!part) continue;
+      const clean = part.replace(/`/g, "");
+      into.appendChild(i % 2 ? el("strong", null, clean) : document.createTextNode(clean));
+    }
+  };
+
+  let list = null;
+  const closeList = () => { list = null; };
+
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    if (!line.trim()) { closeList(); continue; }
+
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    const numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+
+    if (bullet || numbered) {
+      const wanted = bullet ? "ul" : "ol";
+      if (!list || list.tagName.toLowerCase() !== wanted) {
+        list = el(wanted);
+        target.appendChild(list);
+      }
+      const item = el("li");
+      inline((bullet || numbered)[bullet ? 1 : 2], item);
+      list.appendChild(item);
+      continue;
+    }
+
+    closeList();
+    const para = el("p");
+    inline(line.replace(/^#+\s*/, ""), para);
+    target.appendChild(para);
+  }
+}
 
 function renderCards(cards) {
   if (!cards || !cards.length) return;
@@ -993,7 +1050,7 @@ async function send(text) {
             } else if (event === "reply") {
               waiting.remove();
               answered = true;
-              add("bubble genie", data.text);
+              renderMarkdown(add("bubble genie"), data.text);
               speak(data.text);
               ambiguousTurns = data.asked_question ? ambiguousTurns + 1 : 0;
               history.push({ role: "user", content: text });
