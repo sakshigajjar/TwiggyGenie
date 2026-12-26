@@ -20,8 +20,10 @@ from app.agent.policy import (
     blocked_tools,
     classify,
     decide,
+    looks_hinglish,
     question_budget,
 )
+from app.agent.prompt import language_instruction
 
 # --- what counts as ambiguous -----------------------------------------------
 
@@ -273,3 +275,43 @@ def test_vague_hinglish_still_gets_a_question(text):
     from app.agent.policy import Ambiguity, classify
 
     assert classify(text, cart_is_empty=True) is Ambiguity.CONTENTLESS
+
+
+# --- which language to answer in -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "kuch teekha mangwa do, 300 ke andar",
+        "mujhe dal chawal chahiye",
+        "haan theek hai, kar do",
+        "yaar kuch accha dikhao",
+        "dinner ke liye kuch bhejo",
+    ],
+)
+def test_hinglish_is_detected(message):
+    assert looks_hinglish(message) is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I want prawn curry",
+        # The trap: an English sentence full of Indian dish names. Matching
+        # on food nouns would call this Hinglish and answer in the wrong
+        # language, which is the bug this function exists to stop.
+        "order me a chicken biryani and two masala dosa",
+        "find me a jain thali under 300",
+        "yes, place it",
+        "something spicy that arrives in 30 minutes",
+    ],
+)
+def test_plain_english_is_not_mistaken_for_hinglish(message):
+    assert looks_hinglish(message) is False
+
+
+def test_the_instruction_names_the_language_outright():
+    assert "Hinglish" in language_instruction(True)
+    assert "English" in language_instruction(False)
+    assert "Do not" in language_instruction(False)

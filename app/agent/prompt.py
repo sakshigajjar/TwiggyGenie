@@ -67,6 +67,24 @@ STYLE
 """
 
 
+def language_instruction(hinglish: bool) -> str:
+    """Which language this turn's reply must be in.
+
+    Decided by `looks_hinglish`, not by the model's judgement. The LANGUAGE
+    section above says to mirror the user and the model still answered an
+    English message in Hinglish, so the choice is made in Python and stated.
+    """
+    if hinglish:
+        return (
+            "THIS TURN'S LANGUAGE: the user wrote Hinglish. Reply in Hinglish "
+            "— same romanised mix, no switch to Devanagari or to formal Hindi."
+        )
+    return (
+        "THIS TURN'S LANGUAGE: the user wrote English. Reply in English. Do not "
+        "switch to Hinglish or Hindi, however Indian the dish names are."
+    )
+
+
 def turn_instruction(decision: Decision) -> str:
     """Per-turn guidance that matches what the code will actually allow.
 

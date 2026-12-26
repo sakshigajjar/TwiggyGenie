@@ -25,8 +25,8 @@ from typing import Any
 from fastmcp import Client
 
 from app.agent.cards import cards_for_ui
-from app.agent.policy import Action, blocked_tools, decide, extract_budget
-from app.agent.prompt import SYSTEM_PROMPT, profile_block, turn_instruction
+from app.agent.policy import Action, blocked_tools, decide, extract_budget, looks_hinglish
+from app.agent.prompt import SYSTEM_PROMPT, language_instruction, profile_block, turn_instruction
 from app.agent.providers import LLMProvider, Message, get_provider
 from app.mcp_server.auth import acting_as
 from app.mcp_server.server import mcp
@@ -204,6 +204,7 @@ class GenieAgent:
             messages.append(Message(role="system", content=self.moment))
         messages += [
             Message(role="system", content=turn_instruction(decision)),
+            Message(role="system", content=language_instruction(looks_hinglish(text))),
             *self.history,
         ]
 

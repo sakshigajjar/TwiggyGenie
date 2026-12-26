@@ -72,6 +72,30 @@ _AFFIRMATIVE = re.compile(
 )
 
 
+#: Hindi function words, romanised. Deliberately *grammar*, not food nouns:
+#: "chicken biryani" is English with an Indian dish in it, while "biryani
+#: mangwa do" is Hinglish. Matching on dish names would call every order
+#: Hinglish, which is exactly the mistake that makes this worth doing in code.
+_HINGLISH = re.compile(
+    r"\b(hai|hain|nahi|nahin|kya|kuch|karo|kar do|chahiye|chahta|chahte|mangwa|"
+    r"mangva|bhejo|dedo|de do|mujhe|mera|meri|aap|aapka|hum|humein|yaar|bhai|"
+    r"ke andar|ke under|tak|se kam|ke neeche|ke liye|wala|wali|thoda|zyada|"
+    r"accha|achha|theek|bilkul|abhi|jaldi|haan|haa|ji)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_hinglish(text: str) -> bool:
+    """Whether the user wrote Hinglish, by function words rather than nouns.
+
+    The system prompt already says "answer in the language they wrote in" and
+    the model still replied in Hinglish to a plain English message. Same
+    lesson as `extract_budget`: a prompt is a hint, a function is a
+    guarantee, so the turn instruction names the language outright.
+    """
+    return bool(_HINGLISH.search(text or ""))
+
+
 class Ambiguity(StrEnum):
     """Why a turn could not be acted on. Drives what the agent does next."""
 
