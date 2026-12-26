@@ -186,6 +186,57 @@ def _cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
     return prompt_tokens / 1e6 * price_in + completion_tokens / 1e6 * price_out
 
 
+#: Free tiers answer differently but all of them say one of these. Once a
+#: quota is gone, every remaining intent would error identically and the run
+#: would report "0/40 errored" — which looks like the agent is broken rather
+#: than the key being out of requests.
+_QUOTA_MARKERS = ("RESOURCE_EXHAUSTED", "rate_limit_exceeded", "429", "quota")
+
+
+def is_quota_error(text: str | None) -> bool:
+    return bool(text) and any(m.lower() in text.lower() for m in _QUOTA_MARKERS)
+
+
+def load_previous(run_dir: Path) -> dict[int, dict]:
+    """Intents a previous run already completed, so a new one can skip them.
+
+    Free-tier windows are smaller than this suite, so a full table has to be
+    accumulated across two or three sittings. Only clean results are carried
+    forward — anything that errored is retried.
+    """
+    carried: dict[int, dict] = {}
+    for path in sorted((run_dir / "transcripts").glob("intent-*.json")):
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved.get("error"):
+            continue
+        transcript = Transcript(
+            intent_id=saved["intent"]["id"],
+            turns=[
+                Turn(
+                    user=t["user"],
+                    reply=t["reply"],
+                    tools=t["tools"],
+                    asked_question=t["asked_question"],
+                )
+                for t in saved["turns"]
+            ],
+            final_cart=saved.get("final_cart"),
+            final_orders=saved.get("final_orders", []),
+        )
+        results = score(saved["intent"], transcript)
+        carried[transcript.intent_id] = {
+            "intent": saved["intent"],
+            "transcript": transcript,
+            "results": results,
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0},
+            "wall_ms": 0,
+            "passed": bool(results) and all(r.passed for r in results),
+            "violations": [r for r in results if r.violation],
+            "carried": True,
+        }
+    return carried
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -195,9 +246,27 @@ async def main() -> int:
     parser.add_argument("--local", action="store_true", help="Run in-process over ASGI")
     parser.add_argument("--concurrency", type=int, default=2, help="Keep low for free-tier limits")
     parser.add_argument("--out", default=str(RESULTS))
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        help="Carry forward clean results from a previous run and only retry the rest.",
+    )
     args = parser.parse_args()
 
     intents = json.loads(INTENTS.read_text(encoding="utf-8"))[: args.limit]
+
+    carried: dict[int, dict] = {}
+    if args.resume:
+        previous = (
+            max((d for d in RESULTS.iterdir() if d.is_dir()), default=None)
+            if args.resume == "latest"
+            else Path(args.resume)
+        )
+        if previous is not None and previous.is_dir():
+            carried = load_previous(previous)
+            print(f"resuming from {previous.name}: {len(carried)} intents carried forward")
+    todo = [i for i in intents if i["id"] not in carried]
 
     if args.local:
         from httpx import ASGITransport
@@ -218,11 +287,17 @@ async def main() -> int:
 
     semaphore = asyncio.Semaphore(args.concurrency)
     started = time.perf_counter()
+    # Set the moment a provider says it is out of requests. Everything after
+    # it is skipped rather than run, so the report counts what was actually
+    # measured instead of drowning a real result in identical 429s.
+    out_of_quota = asyncio.Event()
 
     async with httpx.AsyncClient(timeout=180.0, **client_args) as client:
 
         async def one(intent: dict):
             async with semaphore:
+                if out_of_quota.is_set():
+                    return None
                 clock = time.perf_counter()
                 try:
                     transcript, usage = await run_intent(client, intent, model)
@@ -231,6 +306,10 @@ async def main() -> int:
                         intent_id=intent["id"], error=f"{type(exc).__name__}: {exc}"
                     )
                     usage = {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0}
+                if is_quota_error(transcript.error):
+                    out_of_quota.set()
+                    print(f"  [{intent['id']:2d}] quota exhausted — stopping, keeping what ran")
+                    return None
                 wall_ms = int((time.perf_counter() - clock) * 1000)
                 results = score(intent, transcript) if not transcript.error else []
                 passed = bool(results) and all(r.passed for r in results)
@@ -252,7 +331,13 @@ async def main() -> int:
                     "violations": violations,
                 }
 
-        rows = await asyncio.gather(*(one(i) for i in intents))
+        fresh = await asyncio.gather(*(one(i) for i in todo))
+
+    rows = list(carried.values()) + [r for r in fresh if r is not None]
+    rows.sort(key=lambda r: r["intent"]["id"])
+    skipped = len(intents) - len(rows)
+    if skipped:
+        print(f"\n  {skipped} of {len(intents)} intents never ran (quota). Re-run with --resume.")
 
     elapsed = time.perf_counter() - started
     return _report(rows, model, target, elapsed, Path(args.out))

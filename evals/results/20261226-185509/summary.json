@@ -1,0 +1,18 @@
+{
+  "generated_at": "2026-12-26T18:55:09.918709+00:00",
+  "model": "openai/gpt-oss-120b",
+  "target": "in-process (ASGI)",
+  "intents_run": 40,
+  "task_success": 2,
+  "task_success_rate": 0.05,
+  "constraint_violations": 0,
+  "errored": 38,
+  "avg_tool_calls": 0.62,
+  "p50_latency_ms": 24113,
+  "p95_latency_ms": 102577,
+  "prompt_tokens": 85308,
+  "completion_tokens": 6601,
+  "total_cost_usd": 0.016757,
+  "cost_per_intent_usd": 0.000419,
+  "wall_clock_s": 1162.1
+}
