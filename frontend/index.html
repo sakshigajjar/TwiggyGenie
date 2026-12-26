@@ -409,6 +409,7 @@ let history = [];
 let ambiguousTurns = 0;
 let trackedOrder = null;
 let poller = null;
+let sharePoller = null;
 
 const authed = (extra = {}) => ({ Authorization: `Bearer ${token}`, ...extra });
 const rupees = (n) => `₹${n.toLocaleString("en-IN")}`;
@@ -545,6 +546,11 @@ document.getElementById("share").addEventListener("click", async (event) => {
     () => { box.querySelector("b").textContent = "Copied — send it to friends"; },
     () => {},
   );
+
+  // Friends add from their own phones, and the host otherwise sees nothing
+  // until their next message. Poll while a link is open so the cart fills up
+  // in front of them, which is the whole appeal of a group order.
+  if (!sharePoller) sharePoller = setInterval(refreshCart, 4000);
 });
 
 async function startGuest(code) {
