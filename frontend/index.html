@@ -1095,76 +1095,149 @@ if (SpeechRecognition) {
   recogniser = new SpeechRecognition();
   recogniser.lang = "en-IN";
   recogniser.interimResults = true;
-  recogniser.continuous = false;
+  // Keep the session open across a pause. With continuous = false Chrome
+  // ends the moment it decides you have stopped, which on a slow start means
+  // it ends before you begin.
+  recogniser.continuous = true;
 
-  // Truthful rather than optimistic. The button used to go red the instant
-  // it was clicked, so if the mic never actually opened the UI claimed to be
-  // listening while nothing was recorded, and the state never reset.
   let listening = false;
+  let heardAnything = false;
+  let reported = false;        // one message per attempt, not one per handler
+  let typed = "";
+  let meter = null;            // { stop(), peak(), label }
+  let meterError = "";
+  let silenceTimer = null;
+
   const setListening = (on) => {
     listening = on;
     micBtn.setAttribute("aria-pressed", String(on));
   };
+  const report = (message) => {
+    if (reported) return;
+    reported = true;
+    add("notice", message);
+  };
 
-  let typed = "";
+  /* Chrome says "no-speech" whether the mic is muted, the wrong device is
+     selected, or you simply said nothing — three different problems with one
+     error code. Listening to the raw stream alongside recognition tells them
+     apart, so the page can say which one it is instead of shrugging. */
+  async function openMeter() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const context = new (window.AudioContext || window.webkitAudioContext)();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const buffer = new Uint8Array(analyser.frequencyBinCount);
+      let peak = 0;
+      const tick = () => {
+        if (!listening) return;
+        analyser.getByteTimeDomainData(buffer);
+        for (const sample of buffer) peak = Math.max(peak, Math.abs(sample - 128));
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      const track = stream.getAudioTracks()[0];
+      return {
+        label: track?.label || "your microphone",
+        muted: () => track?.muted || !track?.enabled,
+        peak: () => peak,
+        stop: () => { stream.getTracks().forEach((t) => t.stop()); context.close(); },
+      };
+    } catch (err) {
+      return { label: "", peak: () => -1, muted: () => false, stop: () => {}, error: err.name };
+    }
+  }
+
   recogniser.addEventListener("start", () => setListening(true));
+  recogniser.addEventListener("speechstart", () => { heardAnything = true; });
 
   recogniser.addEventListener("result", (event) => {
+    heardAnything = true;
     let finalText = "";
     let interim = "";
     for (const result of event.results) {
       if (result.isFinal) finalText += result[0].transcript;
       else interim += result[0].transcript;
     }
-    // Append rather than overwrite: dictating after typing half a sentence
-    // used to silently delete what was already there.
     input.value = `${typed} ${finalText}${interim}`.trim();
+    // continuous = true means Chrome will never stop on its own. Send after
+    // a short pause so dictation still feels like one gesture.
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(() => { if (listening) recogniser.stop(); }, 2200);
   });
 
   recogniser.addEventListener("end", () => {
+    clearTimeout(silenceTimer);
     setListening(false);
+    const peak = meter ? meter.peak() : -1;
+    const label = meter?.label ? ` (${meter.label})` : "";
+    const wasMuted = meter ? meter.muted() : false;
+    meter?.stop();
+    meter = null;
+
     const said = input.value.trim();
-    if (!said) {
-      add("notice", "I didn't catch anything — try again, or just type it.");
+    if (said && said !== typed) {
+      speakReplies = true;  // speaking a request implies wanting one back
+      send(said);
       return;
     }
-    speakReplies = true;  // speaking a request implies wanting one back
-    send(said);
+    if (meterError) {
+      report(`Couldn't open the microphone (${meterError}). Check the site's mic permission.`);
+    } else if (wasMuted) {
+      report(`Your microphone${label} is muted. Unmute it and try again.`);
+    } else if (peak === 0) {
+      report(
+        `No sound reached the browser${label}. Windows is probably listening on a ` +
+        `different input — check Settings - System - Sound - Input, then try again.`,
+      );
+    } else if (!heardAnything) {
+      report("I heard the room but no speech. Try again a bit closer to the mic.");
+    } else {
+      report("I couldn't make that out. Try again, or just type it.");
+    }
   });
 
   recogniser.addEventListener("error", (event) => {
+    if (event.error === "aborted" || event.error === "no-speech") return;  // `end` explains these
     setListening(false);
-    if (event.error === "aborted") return;
     const reason = {
       "not-allowed": "Microphone access is blocked. Allow it for this site in the address bar, then try again.",
       "service-not-allowed": "This browser won't allow speech recognition here. Type it instead.",
-      "no-speech": "I didn't hear anything. Try again, or just type it.",
-      "audio-capture": "No microphone found. Type it instead.",
+      "audio-capture": "No microphone found. Check it is plugged in and selected as the input device.",
       network: "Speech recognition needs a network connection. Type it instead.",
     }[event.error];
-    add("notice", reason || `Dictation failed (${event.error}). Type it instead.`);
+    report(reason || `Dictation failed (${event.error}). Type it instead.`);
   });
 
-  micBtn.addEventListener("click", () => {
+  micBtn.addEventListener("click", async () => {
     if (listening) { recogniser.stop(); return; }
     window.speechSynthesis?.cancel();
     typed = input.value.trim();
+    heardAnything = false;
+    reported = false;
+    meterError = "";
+
+    meter = await openMeter();
+    if (meter.error) { meterError = meter.error; }
+
     try {
       recogniser.start();
     } catch {
-      // start() throws InvalidStateError if the previous session has not
-      // finished tearing down. Without this the button wedged permanently.
+      // start() throws InvalidStateError while a previous session tears down.
+      // Uncaught, that wedged the button permanently.
       setListening(false);
-      add("notice", "Dictation is still finishing the last take. Try again in a second.");
+      meter?.stop();
+      meter = null;
+      report("Dictation is still finishing the last take. Try again in a second.");
       return;
     }
-    // If `start` never fires, the mic never opened and no error event is
-    // coming either. Say so rather than sitting there looking armed.
     setTimeout(() => {
-      if (!listening) {
-        add("notice", "Couldn't open the microphone. Check the site's mic permission, or type it.");
-      }
-    }, 2000);
+      if (!listening) report("Couldn't open the microphone. Check the site's mic permission.");
+    }, 2500);
+    // A mic that hears nothing would otherwise stay open indefinitely.
+    setTimeout(() => { if (listening) recogniser.stop(); }, 12000);
   });
 }
 
