@@ -64,6 +64,72 @@ class TurnResult:
     error: str | None = None
 
 
+#: How much of a tool result the model actually needs to choose a dish.
+#: A `search_restaurants(limit=10)` response is about 3,900 tokens of JSON,
+#: and two of those exceed a free tier's whole per-minute budget before the
+#: model has said a word. Compaction happens **here, in the agent** — the MCP
+#: tool's output schema is untouched, so an external client still gets the
+#: full typed contract. Only our own context window is managed.
+_MODEL_MAX_RESTAURANTS = 4
+_MODEL_MAX_DISHES = 3
+_MODEL_MAX_MENU = 14
+
+
+def compact_for_model(tool: str, payload: dict) -> dict:
+    """Shrink a tool result to what the model needs to make a decision."""
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload
+
+    if tool == "search_restaurants":
+        trimmed = dict(payload)
+        trimmed["restaurants"] = [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "cuisine": r["cuisine"],
+                "rating": r["rating"],
+                "is_open": r["is_open"],
+                "eta_minutes": r["eta_minutes"],
+                # Blurbs are dropped from a *listing*: ten of them is most of
+                # the payload and none of it helps pick a dish. get_menu still
+                # returns the description, wrapped, for the one restaurant the
+                # agent actually looks at.
+                "dishes": [
+                    {
+                        "id": d["id"],
+                        "name": d["name"],
+                        "price": d["price"],
+                        "spice": d["spice_level"],
+                        "veg_type": d["veg_type"],
+                        "allergens": d["allergens"],
+                    }
+                    for d in r.get("matching_dishes", [])[:_MODEL_MAX_DISHES]
+                ],
+            }
+            for r in payload.get("restaurants", [])[:_MODEL_MAX_RESTAURANTS]
+        ]
+        return trimmed
+
+    if tool == "get_menu":
+        trimmed = dict(payload)
+        trimmed["dishes"] = [
+            {
+                "id": d["id"],
+                "name": d["name"],
+                "price": d["price"],
+                "spice": d["spice_level"],
+                "veg_type": d["veg_type"],
+                "allergens": d["allergens"],
+                "safe_for_you": d["safe_for_you"],
+                **({"unsafe_reason": d["unsafe_reason"]} if d.get("unsafe_reason") else {}),
+            }
+            for d in payload.get("dishes", [])[:_MODEL_MAX_MENU]
+        ]
+        return trimmed
+
+    return payload
+
+
 def _mcp_tool_schemas(tools) -> list[dict[str, Any]]:
     """Turn the MCP tool list into provider-neutral function declarations.
 
@@ -150,7 +216,7 @@ class GenieAgent:
                             role="tool",
                             name=call.name,
                             tool_call_id=call.id or call.name,
-                            content=json.dumps(payload),
+                            content=json.dumps(compact_for_model(call.name, payload)),
                         )
                         messages.append(tool_message)
                         self.history.append(tool_message)

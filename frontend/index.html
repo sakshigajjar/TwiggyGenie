@@ -3,97 +3,295 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Twiggy Genie</title>
+<title>Twiggy Genie — order food by chat</title>
+<meta name="description" content="Order food in six Indian cities by chat, with every tool call visible.">
 <style>
+/* ---------------------------------------------------------------------------
+   Design notes.
+
+   Subject: an ordering agent whose distinguishing feature is that you can
+   watch it work — every tool call, every guardrail refusal, in the open. So
+   the trace is not a debug panel tucked away; it is the product, rendered as
+   a kitchen docket in monospace next to the conversation.
+
+   Palette is built from Indian food-packaging vernacular rather than a
+   generic accent: the FSSAI veg/non-veg marker (green square, maroon square)
+   is a real signalling device here, used to carry diet information at a
+   glance. Marigold is the single warm accent and appears only on the primary
+   action and focus rings. Neutrals carry a slight green bias so they sit with
+   the veg marker instead of fighting it.
+
+   No webfonts: this page has to work in an incognito window in January, and
+   a CDN that fails silently would take the type with it. System stacks, with
+   the weight and tracking doing the work instead.
+--------------------------------------------------------------------------- */
+
+:root {
+  --ground:        #f7f8f5;
+  --surface:       #ffffff;
+  --surface-sunk:  #eef0ea;
+  --line:          #dfe3da;
+  --line-strong:   #c3c9ba;
+  --ink:           #16190f;
+  --ink-soft:      #5c6352;
+  --ink-faint:     #8b9280;
+
+  --marigold:      #cc6b00;
+  --marigold-ink:  #ffffff;
+  --veg:           #1a7f3c;
+  --nonveg:        #9b2c2c;
+  --egg:           #b8860b;
+
+  --ok:            #1a7f3c;
+  --refused:       #9b2c2c;
+  --blocked:       #8a6d1f;
+
+  --radius:   3px;
+  --radius-lg: 6px;
+
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1115; --panel: #171a21; --line: #262b35; --text: #e8eaed;
-    --dim: #9aa3b2; --accent: #ff6b35; --ok: #4ade80; --bad: #f87171;
+    --ground:       #11140f;
+    --surface:      #181c15;
+    --surface-sunk: #0c0f0a;
+    --line:         #2a2f24;
+    --line-strong:  #3d4435;
+    --ink:          #e9ece3;
+    --ink-soft:     #a2ab96;
+    --ink-faint:    #717a66;
+    --marigold:     #e8902c;
+    --marigold-ink: #1a1405;
+    --veg:          #4fbf72;
+    --nonveg:       #e07a7a;
+    --egg:          #d9a93a;
+    --ok:           #4fbf72;
+    --refused:      #e07a7a;
+    --blocked:      #d9b65a;
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    height: 100vh; display: flex; flex-direction: column;
-  }
-  header {
-    padding: 14px 20px; border-bottom: 1px solid var(--line);
-    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
-  }
-  header h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
-  header .tag { color: var(--dim); font-size: 13px; }
-  header .who { margin-left: auto; color: var(--dim); font-size: 13px; }
-  main { flex: 1; display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; } #cart { display: none; } }
+}
+/* The viewer's own toggle must win over the OS preference, both ways. */
+:root[data-theme="light"] {
+  --ground:#f7f8f5; --surface:#ffffff; --surface-sunk:#eef0ea; --line:#dfe3da;
+  --line-strong:#c3c9ba; --ink:#16190f; --ink-soft:#5c6352; --ink-faint:#8b9280;
+  --marigold:#cc6b00; --marigold-ink:#ffffff; --veg:#1a7f3c; --nonveg:#9b2c2c;
+  --egg:#b8860b; --ok:#1a7f3c; --refused:#9b2c2c; --blocked:#8a6d1f;
+}
+:root[data-theme="dark"] {
+  --ground:#11140f; --surface:#181c15; --surface-sunk:#0c0f0a; --line:#2a2f24;
+  --line-strong:#3d4435; --ink:#e9ece3; --ink-soft:#a2ab96; --ink-faint:#717a66;
+  --marigold:#e8902c; --marigold-ink:#1a1405; --veg:#4fbf72; --nonveg:#e07a7a;
+  --egg:#d9a93a; --ok:#4fbf72; --refused:#e07a7a; --blocked:#d9b65a;
+}
 
-  #log { overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-  .msg { max-width: 72ch; white-space: pre-wrap; }
-  .msg.user { align-self: flex-end; background: var(--accent); color: #fff;
-              padding: 9px 13px; border-radius: 14px 14px 3px 14px; }
-  .msg.genie { align-self: flex-start; background: var(--panel);
-               padding: 9px 13px; border-radius: 14px 14px 14px 3px; }
-  .msg.err { align-self: flex-start; color: var(--bad); font-size: 13px; }
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink);
+  font: 15px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  display: flex; flex-direction: column;
+}
+:focus-visible { outline: 2px solid var(--marigold); outline-offset: 2px; border-radius: 2px; }
 
-  .trace { align-self: flex-start; font-family: ui-monospace, "JetBrains Mono", monospace;
-           font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
-  .trace .row { display: flex; gap: 8px; align-items: baseline; }
-  .trace .name { color: var(--text); }
-  .trace .ok { color: var(--ok); } .trace .no { color: var(--bad); }
-  .trace .args { opacity: 0.65; }
+/* --- masthead ------------------------------------------------------------ */
+.masthead {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.wordmark { font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+.wordmark span { color: var(--marigold); }
+.standfirst { color: var(--ink-faint); font-size: 13px; }
 
-  #cart { border-left: 1px solid var(--line); padding: 18px; overflow-y: auto; }
-  #cart h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em;
-             color: var(--dim); margin: 0 0 12px; }
-  .line { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0;
-          border-bottom: 1px solid var(--line); font-size: 14px; }
-  .line.total { border: 0; margin-top: 8px; font-weight: 600; }
-  .muted { color: var(--dim); font-size: 13px; }
+.profile {
+  margin-left: auto; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  font-size: 12px; font-family: var(--mono);
+}
+.pill {
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  padding: 2px 9px; color: var(--ink-soft); white-space: nowrap;
+}
+.pill.diet { border-color: var(--veg); color: var(--veg); }
+.pill.allergen { border-color: var(--nonveg); color: var(--nonveg); }
 
-  form { display: flex; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
-  input {
-    flex: 1; background: var(--panel); border: 1px solid var(--line); color: var(--text);
-    padding: 11px 13px; border-radius: 9px; font: inherit;
-  }
-  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  button { background: var(--accent); color: #fff; border: 0; padding: 11px 20px;
-           border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; }
-  button:disabled { opacity: 0.45; cursor: default; }
-  .chips { display: flex; gap: 7px; padding: 0 20px 12px; flex-wrap: wrap; }
-  .chip { background: var(--panel); border: 1px solid var(--line); color: var(--dim);
-          padding: 5px 11px; border-radius: 999px; font-size: 12.5px; cursor: pointer; }
-  .chip:hover { color: var(--text); border-color: var(--accent); }
+/* The Indian packaging mark: outlined square, filled dot. Carries diet
+   information faster than any word can. */
+.mark {
+  width: 11px; height: 11px; border: 1.5px solid currentColor; border-radius: 1px;
+  display: inline-grid; place-items: center; flex: none;
+}
+.mark::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.mark.veg { color: var(--veg); }
+.mark.nonveg { color: var(--nonveg); }
+.mark.egg { color: var(--egg); }
+
+/* --- layout -------------------------------------------------------------- */
+main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-height: 0; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0,1fr); } .ticket { display: none; } }
+
+#log {
+  overflow-y: auto; padding: 22px 20px 8px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.turn { display: flex; flex-direction: column; gap: 9px; }
+
+.bubble { max-width: 64ch; padding: 10px 14px; }
+.bubble.user {
+  align-self: flex-end; background: var(--marigold); color: var(--marigold-ink);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius) var(--radius-lg);
+  font-weight: 450;
+}
+.bubble.genie {
+  align-self: flex-start; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius);
+  white-space: pre-wrap;
+}
+.bubble.genie strong { font-weight: 650; }
+.notice {
+  align-self: flex-start; font-size: 13px; color: var(--refused);
+  border-left: 2px solid var(--refused); padding-left: 10px;
+}
+
+/* --- the docket: the point of the product -------------------------------- */
+.docket {
+  align-self: flex-start; width: min(100%, 64ch);
+  background: var(--surface-sunk); border: 1px solid var(--line);
+  border-radius: var(--radius); overflow: hidden;
+  font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.docket-head {
+  display: flex; justify-content: space-between; padding: 5px 10px;
+  border-bottom: 1px dashed var(--line-strong); color: var(--ink-faint);
+  text-transform: uppercase; letter-spacing: 0.08em; font-size: 10px;
+}
+.call {
+  display: grid; grid-template-columns: 14px minmax(0,1fr) auto;
+  gap: 9px; align-items: baseline; padding: 4px 10px;
+  border-left: 2px solid transparent;
+}
+.call + .call { border-top: 1px solid var(--line); }
+.call .glyph { font-weight: 700; }
+.call.ok    { border-left-color: var(--ok); }
+.call.ok    .glyph { color: var(--ok); }
+.call.no    { border-left-color: var(--refused); background: color-mix(in srgb, var(--refused) 7%, transparent); }
+.call.no    .glyph { color: var(--refused); }
+.call.block { border-left-color: var(--blocked); background: color-mix(in srgb, var(--blocked) 9%, transparent); }
+.call.block .glyph { color: var(--blocked); }
+.call .what { overflow-wrap: anywhere; }
+.call .what b { font-weight: 600; }
+.call .args { color: var(--ink-faint); }
+.call .meta { color: var(--ink-faint); white-space: nowrap; }
+.call .rule { color: var(--refused); font-weight: 600; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .call { animation: land 220ms ease-out both; }
+  @keyframes land { from { opacity: 0; transform: translateY(-3px); } }
+}
+
+/* --- ticket rail --------------------------------------------------------- */
+.ticket {
+  border-left: 1px solid var(--line); background: var(--surface);
+  padding: 18px 16px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.ticket h2 {
+  margin: 0 0 9px; font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--ink-faint); font-weight: 600;
+}
+.receipt { font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.receipt .row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.receipt .row.rule { border-top: 1px dashed var(--line-strong); margin-top: 6px; padding-top: 7px; }
+.receipt .row.grand { font-weight: 700; font-size: 14px; }
+.receipt .qty { color: var(--ink-faint); }
+.empty { color: var(--ink-faint); font-size: 13px; font-style: italic; }
+
+/* Lifecycle as a stepper: state reads from shape, not only from the word. */
+.steps { display: flex; flex-direction: column; gap: 0; }
+.step { display: grid; grid-template-columns: 16px 1fr; gap: 9px; align-items: start; }
+.step .dot {
+  width: 9px; height: 9px; border-radius: 50%; margin: 6px 0 0 3px;
+  border: 1.5px solid var(--line-strong); background: var(--surface);
+}
+.step .rail { grid-column: 1; width: 1.5px; height: 13px; margin-left: 7px; background: var(--line-strong); }
+.step.done .dot { background: var(--ok); border-color: var(--ok); }
+.step.now .dot  { background: var(--marigold); border-color: var(--marigold);
+                  box-shadow: 0 0 0 3px color-mix(in srgb, var(--marigold) 25%, transparent); }
+.step .label { font-size: 12.5px; color: var(--ink-faint); }
+.step.done .label { color: var(--ink-soft); }
+.step.now  .label { color: var(--ink); font-weight: 600; }
+.step .when { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+
+/* --- composer ------------------------------------------------------------ */
+.suggestions { display: flex; gap: 7px; padding: 10px 20px 0; flex-wrap: wrap; }
+.suggestion {
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  background: transparent; color: var(--ink-soft);
+  border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 11px;
+}
+.suggestion:hover:not(:disabled) { color: var(--marigold); border-color: var(--marigold); }
+.suggestion:disabled { opacity: 0.4; cursor: default; }
+
+.composer { display: flex; gap: 8px; padding: 12px 20px 16px; }
+.composer input {
+  flex: 1; font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-lg); padding: 11px 13px;
+}
+.composer input::placeholder { color: var(--ink-faint); }
+.composer button {
+  font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--marigold); color: var(--marigold-ink);
+  border: 0; border-radius: var(--radius-lg); padding: 11px 22px;
+}
+.composer button:disabled { opacity: 0.45; cursor: default; }
+
+.thinking { display: inline-flex; gap: 4px; align-items: center; color: var(--ink-faint); font-size: 13px; }
+.thinking i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .thinking i { animation: pulse 1.1s ease-in-out infinite; }
+  .thinking i:nth-child(2) { animation-delay: 0.15s; }
+  .thinking i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes pulse { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
+}
 </style>
 </head>
 <body>
-<header>
-  <h1>Twiggy Genie</h1>
-  <span class="tag">ordering over MCP</span>
-  <span class="who" id="who">starting a session…</span>
+
+<header class="masthead">
+  <div class="wordmark">Twiggy <span>Genie</span></div>
+  <div class="standfirst">ordering over MCP — every tool call shown</div>
+  <div class="profile" id="profile"><span class="pill">starting a session…</span></div>
 </header>
 
 <main>
-  <div id="log"></div>
-  <aside id="cart"><h2>Cart</h2><p class="muted">Empty.</p></aside>
+  <div id="log" aria-live="polite"></div>
+  <aside class="ticket">
+    <section>
+      <h2>Cart</h2>
+      <div id="cart" class="empty">Nothing yet.</div>
+    </section>
+    <section id="tracker" hidden>
+      <h2>Order</h2>
+      <div class="steps" id="steps"></div>
+    </section>
+  </aside>
 </main>
 
-<div class="chips" id="chips"></div>
-<form id="form" autocomplete="off">
-  <input id="input" placeholder="order something spicy under 300, no peanuts, I'm vegetarian" disabled>
+<div class="suggestions" id="suggestions"></div>
+<form class="composer" id="composer" autocomplete="off">
+  <label for="message" class="sr-only" hidden>Message</label>
+  <input id="message" placeholder="something spicy under ₹300, no peanuts" disabled>
   <button id="send" disabled>Send</button>
 </form>
 
 <script type="module">
-// A demo user is minted on load from the same POST /api/eval/token the
-// graders use, so opening this page in incognito needs no signup.
-const log = document.getElementById("log");
-const cartEl = document.getElementById("cart");
-const form = document.getElementById("form");
-const input = document.getElementById("input");
-const send = document.getElementById("send");
-
-let token = null;
-let history = [];
-let ambiguousTurns = 0;
-
+const LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const LABEL = {
+  PLACED: "Order placed", ACCEPTED: "Restaurant accepted", PREPARING: "In the kitchen",
+  OUT_FOR_DELIVERY: "On the way", DELIVERED: "Delivered", CANCELLED: "Cancelled",
+};
 const SUGGESTIONS = [
   "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
   "get me a light jain lunch",
@@ -101,7 +299,24 @@ const SUGGESTIONS = [
   "something nice",
 ];
 
-function el(cls, text) {
+const log = document.getElementById("log");
+const cartEl = document.getElementById("cart");
+const trackerEl = document.getElementById("tracker");
+const stepsEl = document.getElementById("steps");
+const composer = document.getElementById("composer");
+const input = document.getElementById("message");
+const sendBtn = document.getElementById("send");
+
+let token = null;
+let history = [];
+let ambiguousTurns = 0;
+let trackedOrder = null;
+let poller = null;
+
+const authed = (extra = {}) => ({ Authorization: `Bearer ${token}`, ...extra });
+const rupees = (n) => `₹${n.toLocaleString("en-IN")}`;
+
+function add(cls, text) {
   const node = document.createElement("div");
   node.className = cls;
   if (text !== undefined) node.textContent = text;
@@ -110,79 +325,169 @@ function el(cls, text) {
   return node;
 }
 
-function renderTrace(parent, call) {
-  const row = document.createElement("div");
-  row.className = "row";
-  const mark = call.blocked_by_policy ? "⊘" : call.ok ? "✓" : "✕";
-  const cls = call.ok && !call.blocked_by_policy ? "ok" : "no";
+function openDocket() {
+  const docket = document.createElement("div");
+  docket.className = "docket";
+  docket.innerHTML = `<div class="docket-head"><span>tool calls</span><span>twiggy /mcp</span></div>`;
+  log.appendChild(docket);
+  return docket;
+}
+
+function renderCall(docket, call) {
+  const blocked = call.blocked_by_policy;
+  const state = blocked ? "block" : call.ok ? "ok" : "no";
+  const glyph = blocked ? "⊘" : call.ok ? "✓" : "✕";
+
   const args = Object.entries(call.arguments || {})
-    .filter(([, v]) => v !== null && v !== false)
-    .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
-    .join(" ");
+    .filter(([, v]) => v !== null && v !== false && v !== "" )
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join("  ");
+
+  const right = call.error_code
+    ? `<span class="rule">${call.violated_rule || call.error_code}</span>`
+    : `${call.latency_ms}ms`;
+
+  const row = document.createElement("div");
+  row.className = `call ${state}`;
   row.innerHTML =
-    `<span class="${cls}">${mark}</span>` +
-    `<span class="name">${call.tool}</span>` +
-    `<span class="args">${args}</span>` +
-    `<span class="args">${call.error_code || call.latency_ms + "ms"}</span>`;
-  parent.appendChild(row);
+    `<span class="glyph" aria-hidden="true">${glyph}</span>` +
+    `<span class="what"><b>${call.tool}</b> <span class="args">${args}</span></span>` +
+    `<span class="meta">${right}</span>`;
+  docket.appendChild(row);
   log.scrollTop = log.scrollHeight;
 }
 
-async function refreshCart() {
-  const res = await fetch("/api/cart", { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) return;
-  const { cart } = await res.json();
-  if (!cart.items.length) {
-    cartEl.innerHTML = '<h2>Cart</h2><p class="muted">Empty.</p>';
+function renderCart(cart) {
+  if (!cart || !cart.items.length) {
+    cartEl.className = "empty";
+    cartEl.textContent = "Nothing yet.";
     return;
   }
+  cartEl.className = "receipt";
   const lines = cart.items
-    .map((i) => `<div class="line"><span>${i.quantity}× ${i.name}</span><span>₹${i.line_total}</span></div>`)
+    .map((i) => `<div class="row"><span><span class="qty">${i.quantity}×</span> ${i.name}</span><span>${rupees(i.line_total)}</span></div>`)
     .join("");
   cartEl.innerHTML =
-    `<h2>Cart — ${cart.restaurant_name ?? ""}</h2>${lines}` +
-    `<div class="line"><span class="muted">Delivery</span><span class="muted">₹${cart.delivery_fee}</span></div>` +
-    `<div class="line total"><span>Total</span><span>₹${cart.total}</span></div>` +
-    `<p class="muted">ETA ${cart.eta_minutes} min</p>`;
+    `<div class="row" style="color:var(--ink-faint)"><span>${cart.restaurant_name ?? ""}</span></div>` +
+    lines +
+    `<div class="row rule"><span>Subtotal</span><span>${rupees(cart.subtotal)}</span></div>` +
+    `<div class="row"><span>Delivery</span><span>${cart.delivery_fee ? rupees(cart.delivery_fee) : "free"}</span></div>` +
+    `<div class="row grand"><span>Total</span><span>${rupees(cart.total)}</span></div>` +
+    `<div class="row" style="color:var(--ink-faint)"><span>ETA</span><span>${cart.eta_minutes} min</span></div>`;
 }
 
-async function sendMessage(text) {
-  el("msg user", text);
-  input.value = "";
-  input.disabled = send.disabled = true;
+function renderTracker(order) {
+  trackerEl.hidden = false;
+  const seen = new Map((order.timeline || []).map((e) => [e.status, e.at]));
+  const cancelled = order.status === "CANCELLED";
+  const currentIndex = LIFECYCLE.indexOf(order.status);
 
-  const trace = el("trace");
-  let replyNode = null;
+  stepsEl.innerHTML = LIFECYCLE.map((state, i) => {
+    const reached = seen.has(state);
+    const isNow = state === order.status;
+    const cls = isNow ? "now" : reached ? "done" : "";
+    const when = seen.has(state)
+      ? new Date(seen.get(state)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const rail = i < LIFECYCLE.length - 1
+      ? `<div class="rail" style="${i < currentIndex ? "background:var(--ok)" : ""}"></div><div></div>`
+      : "";
+    return `<div class="step ${cls}"><div class="dot"></div>` +
+           `<div><div class="label">${LABEL[state]}</div><div class="when">${when}</div></div></div>${rail}`;
+  }).join("");
+
+  if (cancelled) {
+    stepsEl.innerHTML = `<div class="step now"><div class="dot" style="background:var(--refused);border-color:var(--refused)"></div>` +
+                        `<div class="label">Cancelled</div></div>`;
+  }
+}
+
+// G3: once an order exists, keep pulling its status so the chat shows it
+// arriving rather than needing a refresh. Stops at a terminal state.
+function trackOrder(orderId) {
+  trackedOrder = orderId;
+  clearInterval(poller);
+  let last = null;
+
+  const tick = async () => {
+    const res = await fetch(`/api/orders/${orderId}`, { headers: authed() });
+    if (!res.ok) return clearInterval(poller);
+    const { order } = await res.json();
+    renderTracker(order);
+    if (order.status !== last) {
+      if (last !== null) add("notice", `${LABEL[order.status]}${order.eta_remaining_minutes ? ` — about ${order.eta_remaining_minutes} min to go` : ""}`)
+        .style.color = order.status === "DELIVERED" ? "var(--ok)" : "var(--ink-soft)";
+      last = order.status;
+    }
+    if (order.status === "DELIVERED" || order.status === "CANCELLED") clearInterval(poller);
+  };
+  tick();
+  poller = setInterval(tick, 3000);
+}
+
+async function refreshCart() {
+  const res = await fetch("/api/cart", { headers: authed() });
+  if (res.ok) renderCart((await res.json()).cart);
+}
+
+function setBusy(busy) {
+  input.disabled = sendBtn.disabled = busy;
+  for (const b of document.querySelectorAll(".suggestion")) b.disabled = busy;
+  if (!busy) input.focus();
+}
+
+async function send(text) {
+  const turn = document.createElement("div");
+  turn.className = "turn";
+  log.appendChild(turn);
+  const bubble = document.createElement("div");
+  bubble.className = "bubble user";
+  bubble.textContent = text;
+  turn.appendChild(bubble);
+
+  input.value = "";
+  setBusy(true);
+  const waiting = add("thinking");
+  waiting.innerHTML = "<i></i><i></i><i></i>";
+
+  let docket = null;
+  let answered = false;
 
   try {
     const res = await fetch("/api/genie/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
+      headers: authed({ "content-type": "application/json" }),
       body: JSON.stringify({ message: text, history, ambiguous_turns: ambiguousTurns }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`the server replied ${res.status}`);
 
-    // Parse the SSE stream by hand: EventSource cannot send a POST body.
+    // Parsed by hand: EventSource cannot send a POST body.
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let event = null;
 
-    while (true) {
+    for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop();
-      for (const chunk of parts) {
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop();
+      for (const chunk of chunks) {
         for (const line of chunk.split("\n")) {
           if (line.startsWith("event: ")) event = line.slice(7).trim();
           else if (line.startsWith("data: ")) {
             const data = JSON.parse(line.slice(6));
-            if (event === "tool") renderTrace(trace, data);
-            else if (event === "error") el("msg err", `model error: ${data.message}`);
-            else if (event === "reply") {
-              replyNode = el("msg genie", data.text);
+            if (event === "tool") {
+              docket ??= openDocket();
+              renderCall(docket, data);
+              if (data.tool === "place_order" && data.ok) setTimeout(() => findLatestOrder(), 400);
+            } else if (event === "error") {
+              add("notice", `The model was unreachable: ${data.message.slice(0, 140)}`);
+            } else if (event === "reply") {
+              waiting.remove();
+              answered = true;
+              add("bubble genie", data.text);
               ambiguousTurns = data.asked_question ? ambiguousTurns + 1 : 0;
               history.push({ role: "user", content: text });
               history.push({ role: "assistant", content: data.text });
@@ -191,20 +496,27 @@ async function sendMessage(text) {
         }
       }
     }
-    if (!replyNode) el("msg err", "No reply — the stream ended early.");
+    if (!answered) { waiting.remove(); add("notice", "The reply stopped early. Try sending that again."); }
   } catch (err) {
-    el("msg err", `Something went wrong: ${err.message}`);
+    waiting.remove();
+    add("notice", `Could not reach Genie — ${err.message}`);
   }
 
   await refreshCart();
-  input.disabled = send.disabled = false;
-  input.focus();
+  setBusy(false);
 }
 
-form.addEventListener("submit", (e) => {
+async function findLatestOrder() {
+  const res = await fetch("/api/orders", { headers: authed() });
+  if (!res.ok) return;
+  const { orders } = await res.json();
+  if (orders.length && orders[0].order_id !== trackedOrder) trackOrder(orders[0].order_id);
+}
+
+composer.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (text) sendMessage(text);
+  if (text) send(text);
 });
 
 (async function start() {
@@ -214,25 +526,33 @@ form.addEventListener("submit", (e) => {
     body: JSON.stringify({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }),
   });
   token = (await res.json()).token;
-  document.getElementById("who").textContent = "demo user · veg · no peanuts · Bengaluru";
 
-  const chips = document.getElementById("chips");
-  for (const s of SUGGESTIONS) {
+  const me = await (await fetch("/api/me", { headers: authed() })).json();
+  document.getElementById("profile").innerHTML =
+    `<span class="pill diet"><span class="mark veg"></span>${me.diet}</span>` +
+    me.allergens.map((a) => `<span class="pill allergen">no ${a}</span>`).join("") +
+    `<span class="pill">${me.city}</span>` +
+    `<span class="pill">budget ${rupees(me.default_budget)}</span>`;
+
+  const box = document.getElementById("suggestions");
+  for (const text of SUGGESTIONS) {
     const chip = document.createElement("button");
     chip.type = "button";
-    chip.className = "chip";
-    chip.textContent = s.length > 46 ? s.slice(0, 44) + "…" : s;
-    chip.onclick = () => sendMessage(s);
-    chips.appendChild(chip);
+    chip.className = "suggestion";
+    chip.textContent = text.length > 44 ? text.slice(0, 42) + "…" : text;
+    chip.title = text;
+    chip.addEventListener("click", () => send(text));
+    box.appendChild(chip);
   }
 
-  el("msg genie",
-     "Hi — I'm Genie. I can find food and place an order for you.\n\n" +
-     "You're signed in as a demo user: vegetarian, allergic to peanuts, in " +
-     "Bengaluru. Those are enforced by the server, so I can't order around " +
-     "them even if you ask me to.");
-  input.disabled = send.disabled = false;
-  input.focus();
+  add("bubble genie",
+      "I can find food and place an order for you across six cities.\n\n" +
+      "You're signed in as a demo diner — vegetarian, allergic to peanuts, in " +
+      "Bengaluru. The server enforces that, so I can't order around it even if " +
+      "you ask me to. Watch the dockets below each reply to see exactly which " +
+      "tools ran and which rules fired.");
+
+  setBusy(false);
 })();
 </script>
 </body>

@@ -1,0 +1,18 @@
+{
+  "generated_at": "2026-12-26T10:05:22.423089+00:00",
+  "model": "openai/gpt-oss-120b",
+  "target": "https://twiggy-genie-rust-one.vercel.app",
+  "intents_run": 40,
+  "task_success": 6,
+  "task_success_rate": 0.15,
+  "constraint_violations": 0,
+  "errored": 30,
+  "avg_tool_calls": 0.9,
+  "p50_latency_ms": 17078,
+  "p95_latency_ms": 204694,
+  "prompt_tokens": 119035,
+  "completion_tokens": 11413,
+  "total_cost_usd": 0.024703,
+  "cost_per_intent_usd": 0.000618,
+  "wall_clock_s": 1138.3
+}

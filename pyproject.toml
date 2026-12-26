@@ -21,6 +21,7 @@ dependencies = [
     # agent
     "google-genai>=3.12,<4",
     "httpx>=0.28,<0.29",
+    "groq>=1.7,<2",
 ]
 
 [project.optional-dependencies]
