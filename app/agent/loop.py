@@ -24,6 +24,7 @@ from typing import Any
 
 from fastmcp import Client
 
+from app.agent.cards import cards_for_ui
 from app.agent.policy import Action, blocked_tools, decide, extract_budget
 from app.agent.prompt import SYSTEM_PROMPT, profile_block, turn_instruction
 from app.agent.providers import LLMProvider, Message, get_provider
@@ -48,6 +49,12 @@ class TraceEntry:
     error_code: str | None = None
     latency_ms: int = 0
     blocked_by_policy: bool = False
+    #: Message the user should read when a guardrail refused the call. The
+    #: rule firing is the most interesting thing this app does; burying it in
+    #: an error code the UI never prints would waste it.
+    error_message: str | None = None
+    #: Renderable results for the chat UI. See app/agent/cards.py.
+    cards: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -278,6 +285,7 @@ class GenieAgent:
                     arguments=call.arguments,
                     ok=False,
                     error_code="CLARIFICATION_REQUIRED",
+                    error_message=payload["error_message"],
                     latency_ms=0,
                     blocked_by_policy=True,
                 ),
@@ -311,7 +319,9 @@ class GenieAgent:
                 arguments=arguments,
                 ok=bool(payload.get("ok")),
                 error_code=payload.get("error_code"),
+                error_message=payload.get("error_message"),
                 latency_ms=int((time.perf_counter() - started) * 1000),
+                cards=cards_for_ui(call.name, payload),
             ),
             payload,
         )

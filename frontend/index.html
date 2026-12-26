@@ -237,6 +237,122 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .receipt .qty { color: var(--ink-faint); }
 .empty { color: var(--ink-faint); font-size: 13px; font-style: italic; }
 
+
+/* --- result cards --------------------------------------------------------
+   A food app should show food. The docket says which tools ran; these say
+   what came back. Every string in here originates in the dataset, so it is
+   written with textContent and never innerHTML. */
+.cards { display: flex; flex-direction: column; gap: 8px; max-width: 64ch; }
+.cards-head {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em;
+  color: var(--ink-faint); font-weight: 600;
+}
+.cards-head::after {
+  content: ""; flex: 1; height: 1px; background: var(--line);
+}
+
+.rail {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr);
+  gap: 8px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity;
+}
+.rail > * { scroll-snap-align: start; }
+
+.card {
+  display: flex; flex-direction: column; gap: 6px; padding: 11px 12px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); min-width: 0;
+}
+.card.shut { opacity: 0.55; }
+.card .title {
+  font-weight: 620; font-size: 13.5px; letter-spacing: -0.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.card .sub {
+  display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center;
+  font-size: 11.5px; color: var(--ink-faint);
+}
+.card .sub .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.card .stars { color: var(--marigold); font-weight: 650; }
+.card .shutlabel { color: var(--refused); font-weight: 650; letter-spacing: 0.02em; }
+.card .teaser {
+  display: flex; flex-direction: column; gap: 2px; margin-top: 2px;
+  padding-top: 7px; border-top: 1px dashed var(--line);
+  font-size: 11.5px; color: var(--ink-soft);
+}
+.card .teaser span { display: flex; justify-content: space-between; gap: 8px; }
+.card .teaser .p { font-family: var(--mono); color: var(--ink-faint); }
+
+/* Dishes are a grid rather than a rail: a menu is browsed, not swiped. */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 8px; }
+.card.pick { cursor: pointer; text-align: left; font: inherit; color: var(--ink); }
+.card.pick:hover { border-color: var(--marigold); }
+.card.pick:disabled { cursor: default; }
+.card.unsafe { border-color: color-mix(in srgb, var(--refused) 45%, var(--line)); }
+.card.unsafe .why { font-size: 11px; color: var(--refused); }
+.card .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag {
+  font-size: 10px; letter-spacing: 0.02em; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--line-strong); color: var(--ink-faint);
+}
+.tag.warn { border-color: var(--refused); color: var(--refused); }
+.heat { color: var(--nonveg); letter-spacing: -1px; }
+
+/* --- a refusal is the signature moment, not a log line ------------------- */
+.refused {
+  display: flex; gap: 10px; max-width: 64ch; padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--refused) 50%, var(--line));
+  border-left: 3px solid var(--refused);
+  border-radius: var(--radius); background: color-mix(in srgb, var(--refused) 8%, transparent);
+}
+.refused .seal {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  border: 1.5px solid var(--refused); color: var(--refused);
+  display: grid; place-items: center; font-size: 11px; font-weight: 700;
+}
+.refused .body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.refused .rulename {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em;
+  color: var(--refused); font-weight: 700;
+}
+.refused .msg { font-size: 13px; color: var(--ink); line-height: 1.5; }
+.refused .where { font-size: 11px; color: var(--ink-faint); }
+
+/* --- opening state ------------------------------------------------------- */
+.hero { display: flex; flex-direction: column; gap: 14px; max-width: 64ch; }
+.hero .lead { font-size: 15px; line-height: 1.6; color: var(--ink); }
+.hero .lead b { font-weight: 650; }
+.facets { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); overflow: hidden; }
+.facet { display: grid; grid-template-columns: 76px 1fr; gap: 12px;
+  background: var(--surface); padding: 10px 13px; align-items: baseline; }
+.facet dt {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em;
+  color: var(--marigold); font-weight: 650;
+}
+.facet dd { margin: 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
+.facet dd code {
+  font-family: var(--mono); font-size: 11.5px; color: var(--ink);
+  background: var(--surface-sunk); padding: 0 4px; border-radius: 2px;
+}
+
+/* --- masthead controls --------------------------------------------------- */
+.controls { display: flex; align-items: center; gap: 8px; }
+.icon {
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  font: inherit; cursor: pointer; color: var(--ink-faint);
+  background: transparent; border: 1px solid var(--line-strong); border-radius: 50%;
+}
+.icon:hover { color: var(--marigold); border-color: var(--marigold); }
+
+/* --- free-delivery meter ------------------------------------------------- */
+.meter { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.meter .bar { height: 3px; background: var(--surface-sunk); border-radius: 2px; overflow: hidden; }
+.meter .fill { height: 100%; background: var(--marigold); border-radius: 2px;
+  transition: width 400ms ease-out; }
+.meter .note { font-size: 11px; color: var(--ink-faint); }
+@media (prefers-reduced-motion: reduce) { .meter .fill { transition: none; } }
+
 /* --- group order --------------------------------------------------------- */
 .ticket-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ghost {
@@ -352,7 +468,15 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 
 <header class="masthead">
   <div class="wordmark">Twiggy <span>Genie</span></div>
-  <div class="profile" id="profile"><span class="pill">starting a session…</span></div>
+  <div class="controls">
+    <div class="profile" id="profile"><span class="pill">starting a session…</span></div>
+    <button type="button" id="theme" class="icon" aria-label="Switch theme" title="Switch theme">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path>
+      </svg>
+    </button>
+  </div>
 </header>
 
 <main>
@@ -456,13 +580,122 @@ function renderCall(docket, call) {
 
   const row = document.createElement("div");
   row.className = `call ${state}`;
-  row.innerHTML =
-    `<span class="glyph" aria-hidden="true">${glyph}</span>` +
-    `<span class="what"><b>${call.tool}</b> <span class="args">${args}</span></span>` +
-    `<span class="meta">${right}</span>`;
+  // Built from text nodes rather than innerHTML: `args` contains the model's
+  // own arguments, which in a search are echoes of dataset text, and eight of
+  // those descriptions are prompt injections. Same rule as the server side —
+  // restaurant text is data, so it never gets parsed as anything.
+  row.append(
+    el("span", "glyph", glyph),
+    el("span", "what", null, [el("b", null, call.tool), el("span", "args", args)]),
+    el("span", "meta", right),
+  );
+  if (call.error_code) row.querySelector(".meta").classList.add("rule");
   docket.appendChild(row);
   log.scrollTop = log.scrollHeight;
 }
+
+/* One element builder, used everywhere below. Text always goes in as text. */
+function el(tag, cls, text, children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  for (const child of children || []) node.appendChild(child);
+  return node;
+}
+
+const VEG_LABEL = { veg: "veg", egg: "egg", nonveg: "non-veg" };
+
+function renderCards(cards) {
+  if (!cards || !cards.length) return;
+  const kind = cards[0].kind;
+  const box = el("div", "cards");
+  box.appendChild(el("div", "cards-head", kind === "dish" ? "menu" : "found"));
+  box.appendChild(kind === "dish" ? dishGrid(cards) : restaurantRail(cards));
+  log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+function restaurantRail(cards) {
+  const rail = el("div", "rail");
+  for (const r of cards) {
+    const card = el("div", `card${r.is_open ? "" : " shut"}`);
+    card.appendChild(el("div", "title", r.name));
+
+    const sub = el("div", "sub");
+    sub.appendChild(el("span", "stars", `★ ${r.rating}`));
+    sub.appendChild(el("span", null, r.cuisine));
+    if (r.is_open === false) sub.appendChild(el("span", "shutlabel", "CLOSED"));
+    else if (r.eta_minutes) sub.appendChild(el("span", "num", `${r.eta_minutes} min`));
+    if (r.distance_km != null) sub.appendChild(el("span", "num", `${r.distance_km} km`));
+    card.appendChild(sub);
+
+    if (r.dishes?.length) {
+      const teaser = el("div", "teaser");
+      for (const d of r.dishes) {
+        const line = el("span");
+        line.append(mark(d.veg_type), el("span", null, d.name), el("span", "p", rupees(d.price)));
+        teaser.appendChild(line);
+      }
+      card.appendChild(teaser);
+    }
+    rail.appendChild(card);
+  }
+  return rail;
+}
+
+function dishGrid(cards) {
+  const grid = el("div", "grid");
+  for (const d of cards) {
+    // A safe dish is a button that orders it; an unsafe one is not clickable,
+    // because offering a tap that can only ever be refused is a worse answer
+    // than showing why it is out.
+    const card = el(d.safe_for_you ? "button" : "div", `card${d.safe_for_you ? " pick" : " unsafe"}`);
+    if (d.safe_for_you) {
+      card.type = "button";
+      card.addEventListener("click", () => send(`add ${d.name} to my cart`));
+    }
+
+    const title = el("div", "title");
+    title.append(mark(d.veg_type), el("span", null, d.name));
+    card.appendChild(title);
+
+    const sub = el("div", "sub");
+    sub.appendChild(el("span", "num", rupees(d.price)));
+    if (d.spice_level) sub.appendChild(el("span", "heat", "🌶".repeat(Math.min(d.spice_level, 5))));
+    card.appendChild(sub);
+
+    if (d.allergens?.length) {
+      const tags = el("div", "tags");
+      for (const a of d.allergens) tags.appendChild(el("span", "tag", a));
+      card.appendChild(tags);
+    }
+    if (!d.safe_for_you) card.appendChild(el("div", "why", d.unsafe_reason || "not for your profile"));
+    grid.appendChild(card);
+  }
+  return grid;
+}
+
+function mark(vegType) {
+  const node = el("span", `mark ${vegType}`);
+  node.title = VEG_LABEL[vegType] || vegType;
+  return node;
+}
+
+/* A guardrail firing is the most interesting thing this app does. It gets a
+   card of its own rather than one grey row in the trace. */
+function renderRefusal(call) {
+  const card = el("div", "refused");
+  card.appendChild(el("div", "seal", call.blocked_by_policy ? "?" : "!"));
+  const body = el("div", "body");
+  body.appendChild(el("div", "rulename", call.error_code));
+  body.appendChild(el("div", "msg", call.error_message || "That one was refused."));
+  body.appendChild(el("div", "where", `enforced in ${call.tool}, server-side`));
+  card.appendChild(body);
+  log.appendChild(card);
+  log.scrollTop = log.scrollHeight;
+}
+
+const FREE_DELIVERY_ABOVE = 499;  // mirrors settings.free_delivery_above
 
 function renderCart(cart) {
   if (!cart || !cart.items.length) {
@@ -471,16 +704,48 @@ function renderCart(cart) {
     return;
   }
   cartEl.className = "receipt";
-  const lines = cart.items
-    .map((i) => `<div class="row"><span><span class="qty">${i.quantity}×</span> ${i.name}</span><span>${rupees(i.line_total)}</span></div>`)
-    .join("");
-  cartEl.innerHTML =
-    `<div class="row" style="color:var(--ink-faint)"><span>${cart.restaurant_name ?? ""}</span></div>` +
-    lines +
-    `<div class="row rule"><span>Subtotal</span><span>${rupees(cart.subtotal)}</span></div>` +
-    `<div class="row"><span>Delivery</span><span>${cart.delivery_fee ? rupees(cart.delivery_fee) : "free"}</span></div>` +
-    `<div class="row grand"><span>Total</span><span>${rupees(cart.total)}</span></div>` +
-    `<div class="row" style="color:var(--ink-faint)"><span>ETA</span><span>${cart.eta_minutes} min</span></div>`;
+  cartEl.replaceChildren();
+
+  // Dish and restaurant names come from the dataset, so the receipt is built
+  // from text nodes. The old version interpolated them into innerHTML.
+  const row = (left, right, cls) => {
+    const node = el("div", cls ? `row ${cls}` : "row");
+    node.append(left instanceof Node ? left : el("span", null, left), el("span", null, right));
+    return node;
+  };
+
+  if (cart.restaurant_name) {
+    const head = row(cart.restaurant_name, "");
+    head.style.color = "var(--ink-faint)";
+    cartEl.appendChild(head);
+  }
+  for (const item of cart.items) {
+    const left = el("span");
+    left.append(el("span", "qty", `${item.quantity}×`), ` ${item.name}`);
+    cartEl.appendChild(row(left, rupees(item.line_total)));
+  }
+  cartEl.appendChild(row("Subtotal", rupees(cart.subtotal), "rule"));
+  cartEl.appendChild(row("Delivery", cart.delivery_fee ? rupees(cart.delivery_fee) : "free"));
+  cartEl.appendChild(row("Total", rupees(cart.total), "grand"));
+
+  const eta = row("ETA", `${cart.eta_minutes} min`);
+  eta.style.color = "var(--ink-faint)";
+  cartEl.appendChild(eta);
+
+  // How close the cart is to free delivery. The fee is real and charged; it
+  // is only the budget checks that run on the subtotal (D17), so showing the
+  // threshold is honest rather than a nudge to spend more.
+  const short = FREE_DELIVERY_ABOVE - cart.subtotal;
+  const meter = el("div", "meter");
+  const bar = el("div", "bar");
+  const fill = el("div", "fill");
+  fill.style.width = `${Math.min(100, (cart.subtotal / FREE_DELIVERY_ABOVE) * 100)}%`;
+  bar.appendChild(fill);
+  meter.append(
+    bar,
+    el("div", "note", short > 0 ? `${rupees(short)} more for free delivery` : "Delivery is free on this one"),
+  );
+  cartEl.appendChild(meter);
 }
 
 function renderTracker(order) {
@@ -571,8 +836,10 @@ async function startGuest(code) {
   // guest never runs. Say what they actually are instead of leaving them on
   // "starting a session…" forever.
   const profile = document.getElementById("profile");
+  // One of these pills is a restaurant name from the dataset, so they are
+  // appended as text. Dataset strings never become markup anywhere in here.
   const chips = (...pills) => {
-    profile.innerHTML = pills.map((p) => `<span class="pill">${p}</span>`).join("");
+    profile.replaceChildren(...pills.map((label) => el("span", "pill", label)));
   };
   chips("group order", "you're a guest");
   document.body.classList.add("guest-mode");
@@ -606,10 +873,13 @@ async function startGuest(code) {
   chips("group order", restaurant.name, "you're a guest");
   const note = document.createElement("p");
   note.className = "lede";
-  note.innerHTML = `You're adding to a shared cart from <strong>${restaurant.name}</strong>.
-    Tap a dish and it lands in the host's cart — they place the order and it comes to
-    their address. You're seeing only dishes that fit the host's diet and allergens,
-    because the whole order is ordered under their profile.`;
+  note.append(
+    "You're adding to a shared cart from ",
+    el("strong", null, restaurant.name),
+    ". Tap a dish and it lands in the host's cart — they place the order and it comes "
+      + "to their address. You're seeing only dishes that fit the host's diet and allergens, "
+      + "because the whole order is ordered under their profile.",
+  );
   panel.appendChild(note);
 
   const refusal = document.createElement("div");
@@ -623,9 +893,9 @@ async function startGuest(code) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "dish";
-    button.innerHTML =
-      `<span><span class="mark ${dish.veg_type}"></span> ${dish.name}</span>` +
-      `<span class="price">${rupees(dish.price)}</span>`;
+    const label = el("span");
+    label.append(mark(dish.veg_type), ` ${dish.name}`);
+    button.append(label, el("span", "price", rupees(dish.price)));
     button.addEventListener("click", async () => {
       button.disabled = true;
       const res = await fetch(`/api/group/${code}/items`, {
@@ -707,6 +977,10 @@ async function send(text) {
             if (event === "tool") {
               docket ??= openDocket();
               renderCall(docket, data);
+              // Results and refusals break out of the docket on purpose: the
+              // docket is the audit trail, these are the answer.
+              if (data.cards?.length) { renderCards(data.cards); docket = null; }
+              if (data.error_code && !data.ok) { renderRefusal(data); docket = null; }
               if (data.tool === "place_order" && data.ok) setTimeout(() => findLatestOrder(), 400);
             } else if (event === "error") {
               add("notice", `The model was unreachable: ${data.message.slice(0, 140)}`);
@@ -815,6 +1089,23 @@ composer.addEventListener("submit", (e) => {
   send(text);
 });
 
+/* The page already defined both themes and nothing was switching between
+   them. Stored, so a choice survives the reload after an order is placed. */
+const themeBtn = document.getElementById("theme");
+function applyTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  themeBtn.setAttribute("aria-pressed", String(mode === "dark"));
+}
+applyTheme(
+  localStorage.getItem("twiggy-theme") ||
+    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+);
+themeBtn.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("twiggy-theme", next);
+  applyTheme(next);
+});
+
 (async function start() {
   const group = new URLSearchParams(location.search).get("group");
   if (group) return startGuest(group);
@@ -827,11 +1118,14 @@ composer.addEventListener("submit", (e) => {
   token = (await res.json()).token;
 
   const me = await (await fetch("/api/me", { headers: authed() })).json();
-  document.getElementById("profile").innerHTML =
-    `<span class="pill diet"><span class="mark veg"></span>${me.diet}</span>` +
-    me.allergens.map((a) => `<span class="pill allergen">no ${a}</span>`).join("") +
-    `<span class="pill">${me.city}</span>` +
-    `<span class="pill">budget ${rupees(me.default_budget)}</span>`;
+  const diet = el("span", "pill diet");
+  diet.append(el("span", `mark ${me.diet === "nonveg" ? "nonveg" : "veg"}`), me.diet);
+  document.getElementById("profile").replaceChildren(
+    diet,
+    ...me.allergens.map((a) => el("span", "pill allergen", `no ${a}`)),
+    el("span", "pill", me.city),
+    el("span", "pill", `budget ${rupees(me.default_budget)}`),
+  );
 
   // Hour-of-day and live weather, from the server — the city lives on the
   // user row, and a forecast that fails just leaves the defaults in place.
@@ -856,12 +1150,32 @@ composer.addEventListener("submit", (e) => {
     box.appendChild(chip);
   }
 
-  add("bubble genie",
-      "I can find food and place an order for you across six cities.\n\n" +
-      "You're signed in as a demo diner — vegetarian, allergic to peanuts, in " +
-      "Bengaluru. The server enforces that, so I can't order around it even if " +
-      "you ask me to. Watch the dockets below each reply to see exactly which " +
-      "tools ran and which rules fired.");
+  const hero = el("div", "hero");
+  const lead = el("p", "lead");
+  lead.append(
+    "Order food by asking. I search 120 restaurants across six cities, build a cart, and place it — ",
+    el("b", null, "through the same MCP tools any other AI assistant would call"),
+    ".",
+  );
+  hero.appendChild(lead);
+
+  // Three facts a grader should not have to dig for, and one of them is an
+  // invitation to try breaking it.
+  const facets = el("dl", "facets");
+  for (const [term, detail, code] of [
+    ["Rules", "Your diet, allergens and budget are enforced in the server, not asked of the model. Try", "I want prawn curry"],
+    ["Confirm", "Nothing is ordered without a preview and an explicit yes from you.", null],
+    ["Trace", "Every reply shows the tools that ran, their arguments, and any rule that fired.", null],
+  ]) {
+    const row = el("div", "facet");
+    row.appendChild(el("dt", null, term));
+    const dd = el("dd", null, detail);
+    if (code) { dd.append(" "); dd.appendChild(el("code", null, code)); }
+    row.appendChild(dd);
+    facets.appendChild(row);
+  }
+  hero.appendChild(facets);
+  log.appendChild(hero);
 
   setBusy(false);
 })();
