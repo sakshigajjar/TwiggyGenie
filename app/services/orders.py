@@ -23,6 +23,7 @@ from app.models import (
     BudgetAcknowledgement,
     Cart,
     CartItem,
+    CartShare,
     Dish,
     Order,
     OrderConfirmation,
@@ -461,6 +462,15 @@ async def place_order(
     for item in items:
         await session.delete(item)
     cart.restaurant_id = None
+
+    # A group link outlives the chat it was pasted into. Close it here so a
+    # friend tapping it tomorrow cannot add to a cart that was already ordered.
+    await session.execute(
+        update(CartShare)
+        .where(CartShare.cart_id == cart.id, CartShare.closed_at.is_(None))
+        .values(closed_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
 
     await session.commit()
     await session.refresh(order)

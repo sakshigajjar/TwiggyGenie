@@ -224,7 +224,7 @@ def test_the_minutes_in_intent_one_are_not_read_as_a_budget():
 @pytest.mark.parametrize(
     "text",
     [
-        "dal chawal",            # two words; without Hinglish terms this reads as contentless
+        "dal chawal",  # two words; without Hinglish terms this reads as contentless
         "paneer ki sabzi chahiye",
         "ek thali bhejo",
         "kuch teekha mangwa do",

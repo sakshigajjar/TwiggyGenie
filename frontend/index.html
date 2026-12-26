@@ -237,6 +237,36 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .receipt .qty { color: var(--ink-faint); }
 .empty { color: var(--ink-faint); font-size: 13px; font-style: italic; }
 
+/* --- group order --------------------------------------------------------- */
+.ticket-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ghost {
+  font: inherit; font-size: 11px; cursor: pointer; padding: 2px 9px;
+  background: transparent; color: var(--ink-soft);
+  border: 1px solid var(--line-strong); border-radius: 999px;
+}
+.ghost:hover:not(:disabled) { color: var(--marigold); border-color: var(--marigold); }
+.sharelink {
+  margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line-strong);
+  border-radius: var(--radius); font-family: var(--mono); font-size: 11px;
+  color: var(--ink-soft); overflow-wrap: anywhere;
+}
+.sharelink b { display: block; font-family: var(--sans); font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-faint); margin-bottom: 4px; }
+
+.guest { max-width: 64ch; display: flex; flex-direction: column; gap: 16px; }
+.guest .lede { color: var(--ink-soft); font-size: 14px; line-height: 1.55; }
+.guest .lede strong { color: var(--ink); font-weight: 650; }
+.dishes { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.dish {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  font: inherit; text-align: left; cursor: pointer; padding: 9px 11px;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.dish:hover:not(:disabled) { border-color: var(--marigold); }
+.dish:disabled { opacity: 0.5; cursor: default; }
+.dish .price { font-family: var(--mono); font-size: 12px; color: var(--ink-faint); }
+
 /* Lifecycle as a stepper: state reads from shape, not only from the word. */
 .steps { display: flex; flex-direction: column; gap: 0; }
 .step { display: grid; grid-template-columns: 16px 1fr; gap: 9px; align-items: start; }
@@ -314,8 +344,12 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   <div id="log" aria-live="polite"></div>
   <aside class="ticket">
     <section>
-      <h2>Cart</h2>
+      <div class="ticket-head">
+        <h2>Cart</h2>
+        <button type="button" id="share" class="ghost">Share cart</button>
+      </div>
       <div id="cart" class="empty">Nothing yet.</div>
+      <div id="sharelink" class="sharelink" hidden></div>
     </section>
     <section id="tracker" hidden>
       <h2>Order</h2>
@@ -475,6 +509,94 @@ function trackOrder(orderId) {
   };
   tick();
   poller = setInterval(tick, 3000);
+}
+
+/* --- group orders --------------------------------------------------------
+   Two halves of one feature. The host mints a link; a guest opens it and adds
+   to the host's cart without a token of their own. The guest never gets an
+   ordering verb — the server enforces that, this only declines to draw one. */
+
+document.getElementById("share").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const res = await fetch("/api/group/share", { method: "POST", headers: authed() });
+  button.disabled = false;
+  if (!res.ok) return;
+
+  const { code } = await res.json();
+  const url = `${location.origin}/?group=${code}`;
+  const box = document.getElementById("sharelink");
+  box.hidden = false;
+  box.innerHTML = `<b>Send this to friends</b>`;
+  box.append(url);
+  // Clipboard access can be refused; the link is on screen either way.
+  navigator.clipboard?.writeText(url).then(
+    () => { box.querySelector("b").textContent = "Copied — send it to friends"; },
+    () => {},
+  );
+});
+
+async function startGuest(code) {
+  document.getElementById("suggestions").remove();
+  composer.remove();
+  document.getElementById("share").hidden = true;
+
+  const panel = document.createElement("div");
+  panel.className = "guest";
+  log.appendChild(panel);
+
+  const refresh = async () => {
+    const res = await fetch(`/api/group/${code}`);
+    if (res.ok) renderCart((await res.json()).cart);
+    return res.ok;
+  };
+
+  if (!(await refresh())) {
+    panel.innerHTML = `<p class="lede">That group link isn't open any more. Ask whoever
+      sent it for a fresh one — a link closes as soon as the order is placed.</p>`;
+    return;
+  }
+
+  const menuRes = await fetch(`/api/group/${code}/menu`);
+  if (!menuRes.ok) {
+    panel.innerHTML = `<p class="lede">You're in the group order. Nobody has picked a
+      restaurant yet — once the host adds the first dish, the menu shows up here.</p>`;
+    return;
+  }
+
+  const { restaurant, dishes } = await menuRes.json();
+  const note = document.createElement("p");
+  note.className = "lede";
+  note.innerHTML = `You're adding to a shared cart from <strong>${restaurant.name}</strong>.
+    Tap a dish and it lands in the host's cart — they place the order and it comes to
+    their address. You're seeing only dishes that fit the host's diet and allergens,
+    because the whole order is ordered under their profile.`;
+  panel.appendChild(note);
+
+  const grid = document.createElement("div");
+  grid.className = "dishes";
+  for (const dish of dishes) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dish";
+    button.innerHTML =
+      `<span><span class="mark ${dish.veg_type}"></span> ${dish.name}</span>` +
+      `<span class="price">${rupees(dish.price)}</span>`;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      const res = await fetch(`/api/group/${code}/items`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dish_id: dish.id }),
+      });
+      if (res.ok) renderCart((await res.json()).cart);
+      button.disabled = false;
+    });
+    grid.appendChild(button);
+  }
+  panel.appendChild(grid);
+
+  setInterval(refresh, 4000);  // friends are adding at the same time
 }
 
 async function refreshCart() {
@@ -642,6 +764,9 @@ composer.addEventListener("submit", (e) => {
 });
 
 (async function start() {
+  const group = new URLSearchParams(location.search).get("group");
+  if (group) return startGuest(group);
+
   const res = await fetch("/api/eval/token", {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -71,3 +71,36 @@ class CartItem(Base):
         # canonical.
         UniqueConstraint("cart_id", "dish_id", name="uq_cart_items_cart_dish"),
     )
+
+
+class CartShare(Base):
+    """A shareable link that lets friends add to one cart.
+
+    Bonus: group orders. The host shares a code; anyone holding it can add
+    items to the host's cart, and the host alone can place the order.
+
+    Two deliberate asymmetries:
+
+    * **Guests add, the host orders.** A guest cannot `preview_order` or
+      `place_order` — those stay bound to the cart's owner, so nobody can
+      spend someone else's money by following a link.
+    * **The host's profile governs the whole cart.** Every addition is
+      checked against the *owner's* diet and allergens, because the order is
+      delivered to the owner's address and paid on the owner's account. A
+      guest cannot add peanuts to a peanut-allergic host's cart, which is
+      exactly the hole a shared link would otherwise open.
+    """
+
+    __tablename__ = "cart_shares"
+
+    #: The code that appears in the URL. Random, so a link cannot be guessed.
+    code: Mapped[str] = mapped_column(String(22), primary_key=True)
+
+    cart_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("carts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = created_at_column()
+
+    #: Null means open. Closed when the order is placed, so a stale link in a
+    #: group chat cannot add items to a cart that has already been ordered.
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

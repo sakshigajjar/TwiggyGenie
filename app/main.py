@@ -22,6 +22,7 @@ from app.api import auth as auth_router
 from app.api import commerce as commerce_router
 from app.api import eval as eval_router
 from app.api import genie as genie_router
+from app.api import group as group_router
 from app.config import get_settings
 from app.mcp_server.server import mcp_app
 
@@ -52,6 +53,7 @@ app.include_router(eval_router.router)
 app.include_router(auth_router.router)
 app.include_router(commerce_router.router)
 app.include_router(genie_router.router)
+app.include_router(group_router.router)
 
 
 @app.get("/", include_in_schema=False)

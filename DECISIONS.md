@@ -455,6 +455,45 @@ would you like instead?" wastes a turn when the honest answer is "nothing fits
 under Rs 150; the cheapest jain gluten-free dish is Rs 180, want that?" So
 the gate distinguishes the two and only asks in the first case.
 
+## D18 — Group orders: the host's profile governs the whole cart
+
+**Decided 26 Dec.** A shared link is a cart-level capability. Holding it lets
+you *view* and *add*; it never lets you preview, place or cancel.
+
+The interesting question isn't how to share a cart, it's **whose rules apply
+to a dish a friend adds**. My answer is the host's, every time, because the
+food arrives at the host's address on the host's account and against the
+host's allergies. `POST /api/group/{code}/items` calls exactly the same
+`cart_service.add_to_cart` the host's own route calls, with the host's `User`
+row — so a guest gets no privilege the host wouldn't have. A link that let a
+friend drop peanuts into a peanut-allergic host's cart would be a nice feature
+and a real hazard, and it is the one way this feature could have made the
+product less safe than it was before.
+
+Two consequences worth naming in the walkthrough:
+
+- `GET /api/group/{code}/menu` is `safe_only=True`. A guest has no profile of
+  their own, so showing them dishes that would bounce on submit would be worse
+  UX *and* would leak that the host avoids peanuts. The filter is the courtesy;
+  the refusal inside `add_to_cart` is the guarantee, and it still fires for
+  anyone who POSTs a dish id by hand.
+- `place_order` closes any open share on the cart. A link pasted into a group
+  chat outlives the meal, and a friend tapping it tomorrow must not land in
+  next week's cart.
+
+**Rejected — give each guest their own token.** Then every guest has a diet
+and allergen set, and the cart has to satisfy the union of five profiles. It
+is the "correct" model and it is a different product: more schema, more edge
+cases, and a worse answer to "whose allergy wins" than simply saying the
+host's. Not worth it for a bonus feature.
+
+**Rejected — unauthenticated add with no guardrails.** Faster to write, and it
+would have handed a grader a one-line allergen bypass: share a link, post the
+dish id, done. The whole point of this project is that the guardrails sit in
+the service layer, so a new surface inherits them rather than skipping them.
+
+---
+
 ## D8 — LLM provider: Gemini, behind a one-line seam
 
 **Decided 26 Dec: `gemini-2.5-flash` via `google-genai`, behind a provider

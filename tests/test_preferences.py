@@ -7,6 +7,8 @@ a suggestion still goes through the same guardrails as anything else.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -14,8 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.models import Base, Dish, Order, OrderConfirmation, OrderItem, Restaurant, User
 from app.schemas.enums import Diet, VegType
 from app.services.preferences import usual_orders, usuals_block
-
-from datetime import UTC, datetime, timedelta
 
 
 @pytest_asyncio.fixture
@@ -27,28 +27,61 @@ async def db():
     async with maker() as session:
         session.add(
             Restaurant(
-                id="R001", name="Meghana's", city="Bengaluru", cuisine="Biryani",
+                id="R001",
+                name="Meghana's",
+                city="Bengaluru",
+                cuisine="Biryani",
                 description="Biryani favourites in Bengaluru, cooked fresh.",
-                lat=12.97, lng=77.59, rating=4.6,
-                open_hours="10:00-23:00", is_open=True, price_band=2,
+                lat=12.97,
+                lng=77.59,
+                rating=4.6,
+                open_hours="10:00-23:00",
+                is_open=True,
+                price_band=2,
             )
         )
-        session.add_all([
-            Dish(id="D0001", restaurant_id="R001", name="Paneer Biryani",
-                 veg_type=VegType.VEG, jain_friendly=False, spice_level=3,
-                 allergens=["dairy"], price=320, prep_minutes=20, rating=4.5),
-            Dish(id="D0002", restaurant_id="R001", name="Jeera Rice",
-                 veg_type=VegType.VEG, jain_friendly=True, spice_level=1,
-                 allergens=[], price=180, prep_minutes=12, rating=4.0),
-        ])
+        session.add_all(
+            [
+                Dish(
+                    id="D0001",
+                    restaurant_id="R001",
+                    name="Paneer Biryani",
+                    veg_type=VegType.VEG,
+                    jain_friendly=False,
+                    spice_level=3,
+                    allergens=["dairy"],
+                    price=320,
+                    prep_minutes=20,
+                    rating=4.5,
+                ),
+                Dish(
+                    id="D0002",
+                    restaurant_id="R001",
+                    name="Jeera Rice",
+                    veg_type=VegType.VEG,
+                    jain_friendly=True,
+                    spice_level=1,
+                    allergens=[],
+                    price=180,
+                    prep_minutes=12,
+                    rating=4.0,
+                ),
+            ]
+        )
         await session.commit()
         yield session
     await engine.dispose()
 
 
 async def _user(session, diet=Diet.VEG, allergens=None) -> User:
-    user = User(diet=diet, allergens=allergens or [], city="Bengaluru",
-                address="Bengaluru city centre", lat=12.96801, lng=77.58710)
+    user = User(
+        diet=diet,
+        allergens=allergens or [],
+        city="Bengaluru",
+        address="Bengaluru city centre",
+        lat=12.96801,
+        lng=77.58710,
+    )
     session.add(user)
     await session.commit()
     return user
@@ -56,21 +89,27 @@ async def _user(session, diet=Diet.VEG, allergens=None) -> User:
 
 async def _past_order(session, user, dish_id, name, price, when_days_ago=1):
     confirmation = OrderConfirmation(
-        user_id=user.id, cart_fingerprint="x" * 64, subtotal=price,
+        user_id=user.id,
+        cart_fingerprint="x" * 64,
+        subtotal=price,
         expires_at=datetime.now(UTC),
     )
     session.add(confirmation)
     await session.commit()
     order = Order(
-        user_id=user.id, restaurant_id="R001", confirmation_id=confirmation.id,
-        subtotal=price, delivery_fee=0, delivery_address=user.address,
-        delivery_lat=user.lat, delivery_lng=user.lng,
-        prep_minutes=20, travel_minutes=20,
+        user_id=user.id,
+        restaurant_id="R001",
+        confirmation_id=confirmation.id,
+        subtotal=price,
+        delivery_fee=0,
+        delivery_address=user.address,
+        delivery_lat=user.lat,
+        delivery_lng=user.lng,
+        prep_minutes=20,
+        travel_minutes=20,
         placed_at=datetime.now(UTC) - timedelta(days=when_days_ago),
     )
-    order.items.append(
-        OrderItem(dish_id=dish_id, dish_name=name, quantity=1, unit_price=price)
-    )
+    order.items.append(OrderItem(dish_id=dish_id, dish_name=name, quantity=1, unit_price=price))
     session.add(order)
     await session.commit()
     return order

@@ -6,7 +6,7 @@ that, so import from here rather than from the individual modules.
 """
 
 from app.models.base import Base
-from app.models.cart import Cart, CartItem
+from app.models.cart import Cart, CartItem, CartShare
 from app.models.catalog import Dish, Restaurant
 from app.models.order import (
     BudgetAcknowledgement,
@@ -23,6 +23,7 @@ __all__ = [
     "Base",
     "Cart",
     "CartItem",
+    "CartShare",
     "Dish",
     "Order",
     "OrderConfirmation",

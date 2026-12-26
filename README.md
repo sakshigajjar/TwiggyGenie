@@ -100,8 +100,12 @@ models in `app/schemas/`.
 | **M5** | Guardrails in code | ✅ G1–G11, enforced in the service layer |
 | **M6** | ≥25 intents end to end, with metrics | ✅ all 40, see below |
 | **G1** | Streaming with a tool-call trace | ✅ SSE: `tool` → `reply` → `done` |
-| **G2** | Preference memory | ❌ not built |
-| **G3** | Live tracking pushed into chat | ◐ `order_events` stream exists; no UI push |
+| **G2** | Preference memory | ✅ `usual_orders()` reads delivered orders; a favourite still re-checked against today's profile |
+| **G3** | Live tracking pushed into chat | ◐ `order_events` stream exists; the UI polls rather than being pushed to |
+| **bonus** | Voice in and out | ✅ browser `SpeechRecognition` + `speechSynthesis`, `en-IN`; hidden where unsupported |
+| **bonus** | Hinglish | ✅ Hinglish food words and Hindi word-order budgets (`300 ke andar`) parsed in code, not only prompted |
+| **bonus** | Group orders from a shared link | ✅ `/api/group/*` — guests add, the host orders, host's diet and allergens govern every addition ([D18](DECISIONS.md)) |
+| **bonus** | Time-of-day / weather suggestions | ❌ not built |
 
 ---
 
