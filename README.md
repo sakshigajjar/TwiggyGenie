@@ -105,7 +105,7 @@ models in `app/schemas/`.
 | **bonus** | Voice in and out | ✅ browser `SpeechRecognition` + `speechSynthesis`, `en-IN`; hidden where unsupported |
 | **bonus** | Hinglish | ✅ Hinglish food words and Hindi word-order budgets (`300 ke andar`) parsed in code, not only prompted |
 | **bonus** | Group orders from a shared link | ✅ `/api/group/*` — guests add, the host orders, host's diet and allergens govern every addition ([D18](DECISIONS.md)) |
-| **bonus** | Time-of-day / weather suggestions | ❌ not built |
+| **bonus** | Time-of-day / weather suggestions | ✅ live Open-Meteo + Indian meal windows, degrades to the hour alone on any failure ([D19](DECISIONS.md)) |
 
 ---
 

@@ -295,6 +295,10 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .step .when { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
 
 /* --- composer ------------------------------------------------------------ */
+.moment {
+  margin: 0; padding: 12px 20px 0; font-size: 12.5px; color: var(--ink-faint);
+}
+.moment:empty { display: none; }
 .suggestions { display: flex; gap: 7px; padding: 10px 20px 0; flex-wrap: wrap; }
 .suggestion {
   font: inherit; font-size: 12.5px; cursor: pointer;
@@ -369,6 +373,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   </aside>
 </main>
 
+<p class="moment" id="moment"></p>
 <div class="suggestions" id="suggestions"></div>
 <form class="composer" id="composer" autocomplete="off">
   <label for="message" class="sr-only" hidden>Message</label>
@@ -389,6 +394,10 @@ const LABEL = {
   PLACED: "Order placed", ACCEPTED: "Restaurant accepted", PREPARING: "In the kitchen",
   OUT_FOR_DELIVERY: "On the way", DELIVERED: "Delivered", CANCELLED: "Cancelled",
 };
+/* The last two are fixed on purpose: one that must be refused (the diner is
+   vegetarian) and one that must be questioned. A demo that only shows the
+   happy path shows the least interesting half of this project. The first
+   chips are swapped for the hour and the weather once those load. */
 const SUGGESTIONS = [
   "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
   "get me a light jain lunch",
@@ -824,8 +833,20 @@ composer.addEventListener("submit", (e) => {
     `<span class="pill">${me.city}</span>` +
     `<span class="pill">budget ${rupees(me.default_budget)}</span>`;
 
+  // Hour-of-day and live weather, from the server — the city lives on the
+  // user row, and a forecast that fails just leaves the defaults in place.
+  let offers = SUGGESTIONS;
+  try {
+    const res = await fetch("/api/genie/suggestions", { headers: authed() });
+    if (res.ok) {
+      const now = await res.json();
+      document.getElementById("moment").textContent = now.headline;
+      offers = [...now.chips, "I want prawn curry", "something nice"];
+    }
+  } catch { /* the static chips are a fine fallback */ }
+
   const box = document.getElementById("suggestions");
-  for (const text of SUGGESTIONS) {
+  for (const text of offers) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "suggestion";

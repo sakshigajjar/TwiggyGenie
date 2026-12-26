@@ -22,8 +22,33 @@ from app.api.deps import SessionDep
 from app.services.auth import user_for_token
 from app.services.cart import load_cart
 from app.services.preferences import usual_orders
+from app.services.suggestions import for_user
 
 router = APIRouter(prefix="/api/genie", tags=["genie"])
+
+
+class SuggestionsResponse(BaseModel):
+    headline: str = Field(description="One line for the top of the page")
+    chips: list[str] = Field(description="Prompts to offer, weather-led when there is weather")
+
+
+@router.get("/suggestions", response_model=SuggestionsResponse, summary="What to offer right now")
+async def suggestions(
+    session: SessionDep, authorization: str | None = Header(default=None)
+) -> SuggestionsResponse:
+    """Hour-of-day and live weather, turned into things worth tapping.
+
+    Authenticated because the city comes from the user's profile, not from a
+    query parameter — the same reason no tool takes a delivery address.
+    """
+    user = await user_for_token(session, _bearer(authorization))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer token required. Get one from POST /api/eval/token.",
+        )
+    line, offers, _ = await for_user(user)
+    return SuggestionsResponse(headline=line, chips=offers)
 
 
 class ChatTurn(BaseModel):
@@ -76,6 +101,9 @@ async def chat(
 
     agent = GenieAgent(user)
     agent.usuals = await usual_orders(session, user)
+    # The weather call is bounded and falls back to None, so the worst case
+    # here is two seconds and a context block with only the hour in it.
+    _, _, agent.moment = await for_user(user)
     agent.history = [Message(role=t.role, content=t.content) for t in body.history]
     agent.consecutive_ambiguous_turns = body.ambiguous_turns
 

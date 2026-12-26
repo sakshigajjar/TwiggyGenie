@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     #: judging and look exactly like a broken MCP server.
     eval_token_ttl_days: int = 7
 
+    #: Time-of-day and weather suggestions. Open-Meteo needs no key, so there
+    #: is nothing to keep secret and the feature works on a fresh clone.
+    weather_enabled: bool = True
+    #: Short on purpose. The suggestion is a nicety; a slow forecast must
+    #: never be the reason an order takes an extra two seconds.
+    weather_timeout_seconds: float = 2.0
+    weather_cache_minutes: int = 30
+
     @property
     def allowed_hosts_list(self) -> list[str]:
         return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]

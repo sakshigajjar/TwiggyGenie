@@ -166,6 +166,8 @@ class GenieAgent:
         #: G2. Supplied by the route, which has the database session; the
         #: loop stays free of queries so it can be tested without one.
         self.usuals: list = []
+        #: Hour-and-weather context, set by the caller. See services/suggestions.
+        self.moment: str | None = None
 
     async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
         """One user message in, one reply out, with every tool call recorded."""
@@ -191,6 +193,8 @@ class GenieAgent:
         history_block = usuals_block(self.usuals)
         if history_block:
             messages.append(Message(role="system", content=history_block))
+        if self.moment:
+            messages.append(Message(role="system", content=self.moment))
         messages += [
             Message(role="system", content=turn_instruction(decision)),
             *self.history,
