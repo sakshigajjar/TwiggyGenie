@@ -99,7 +99,7 @@ models in `app/schemas/`.
 | **M4** | NL ordering, multi-turn, one clarifying question, preview + yes | ✅ ask-vs-act gate enforced at dispatch |
 | **M5** | Guardrails in code | ✅ G1–G11, enforced in the service layer |
 | **M6** | ≥25 intents end to end, with metrics | ✅ all 40, see below |
-| **G1** | Streaming with a tool-call trace | ✅ SSE: `tool` → `reply` → `done` |
+| **G1** | Streaming with a tool-call trace | ✅ SSE: a `tool` event per call **as it lands**, then `reply`, then `done` |
 | **G2** | Preference memory | ✅ `usual_orders()` reads delivered orders; a favourite still re-checked against today's profile |
 | **G3** | Live tracking pushed into chat | ◐ `order_events` stream exists; the UI polls rather than being pushed to |
 | **bonus** | Voice in and out | ✅ browser `SpeechRecognition` + `speechSynthesis`, `en-IN`; hidden where unsupported |

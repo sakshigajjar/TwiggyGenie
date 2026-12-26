@@ -16,9 +16,10 @@ Two things the loop enforces itself, because a model cannot be trusted to:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -192,8 +193,18 @@ class GenieAgent:
         #: the caller from app.services.orders.live_confirmation.
         self.pending_confirmation: tuple[str, int] | None = None
 
-    async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
-        """One user message in, one reply out, with every tool call recorded."""
+    async def run_turn(
+        self,
+        text: str,
+        cart_is_empty: bool,
+        on_tool: Callable[[TraceEntry], Awaitable[None]] | None = None,
+    ) -> TurnResult:
+        """One user message in, one reply out, with every tool call recorded.
+
+        `on_tool` is awaited as each call lands, which is what makes the SSE
+        trace arrive during the turn rather than after it. Optional, because
+        the eval harness and the tests only want the finished TurnResult.
+        """
         started = time.perf_counter()
         # With order history, "the usual" and "make it two" have a referent,
         # so the gate need not treat them as unresolvable.
@@ -267,6 +278,8 @@ class GenieAgent:
                     for call in completion.tool_calls:
                         entry, payload = await self._dispatch(client, call, blocked, confirming)
                         result.trace.append(entry)
+                        if on_tool is not None:
+                            await on_tool(entry)
                         tool_message = Message(
                             role="tool",
                             name=call.name,
@@ -362,15 +375,37 @@ class GenieAgent:
 async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> AsyncIterator[str]:
     """Server-sent events for the chat UI (G1).
 
-    Emits a `tool` event per call so the trace appears as it happens, then one
-    `reply` event, then `done`. The model's text is not token-streamed: each
-    turn is a multi-step tool loop, and showing the tool calls as they land is
-    both more useful and more honest than a typewriter effect over the final
-    paragraph.
+    A `tool` event per call **as it lands**, then one `reply`, then `done`.
+
+    This used to await the whole turn and then replay the trace, which meant
+    a 40-second turn showed nothing for 40 seconds and then everything at
+    once. The transport was SSE and the events were right, but nothing about
+    it streamed. The loop now pushes each entry onto a queue while it runs
+    and this drains it, so the docket fills in at the pace the agent works.
+
+    The model's text is still not token-streamed. Each turn is a multi-step
+    tool loop where the model is silent until the end, so a typewriter effect
+    over the final paragraph would animate the least interesting part. The
+    tool calls are the thing worth watching, and those are now live.
     """
-    result = await agent.run_turn(text, cart_is_empty)
-    for entry in result.trace:
-        yield _sse("tool", asdict(entry))
+    queue: asyncio.Queue[TraceEntry] = asyncio.Queue()
+    task = asyncio.create_task(agent.run_turn(text, cart_is_empty, on_tool=queue.put))
+
+    try:
+        while not task.done() or not queue.empty():
+            try:
+                entry = await asyncio.wait_for(queue.get(), timeout=0.2)
+            except TimeoutError:
+                continue  # nothing yet; loop back and re-check whether the turn ended
+            yield _sse("tool", asdict(entry))
+
+        result = await task
+    finally:
+        # A browser that navigates away mid-turn closes the generator. Without
+        # this the loop keeps burning model calls for a reader that has gone.
+        if not task.done():
+            task.cancel()
+
     if result.error:
         yield _sse("error", {"message": result.error})
     yield _sse(

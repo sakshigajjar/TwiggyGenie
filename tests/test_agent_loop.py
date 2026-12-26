@@ -8,11 +8,14 @@ gate and the step cap are all enforced here, not in the prompt.
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.agent.loop import MAX_STEPS, GenieAgent
+from app.agent.loop import MAX_STEPS, GenieAgent, stream_turn
 from app.agent.providers import Completion, LLMProvider, ToolCall
 from app.models import Base, Dish, Restaurant, User
 from app.schemas.enums import Diet, VegType
@@ -410,3 +413,63 @@ async def test_with_nothing_previewed_a_yes_still_builds_normally(agent_env):
     result = await agent.run_turn("yes please", cart_is_empty=True)
     assert result.trace[0].blocked_by_policy is False
     assert result.trace[0].ok is True
+
+
+# --- the trace actually streams ---------------------------------------------
+
+
+class SlowProvider(ScriptedProvider):
+    """Pauses between steps, the way a real model does.
+
+    Without the delay every event lands in the same tick and a streaming
+    test passes whether or not anything streams.
+    """
+
+    async def complete(self, messages, tools):
+        await asyncio.sleep(0.25)
+        return await super().complete(messages, tools)
+
+
+async def test_tool_events_arrive_during_the_turn_not_after_it(agent_env):
+    """The regression that matters: stream_turn used to await the whole turn
+    and then replay the trace, so a 40s turn showed nothing for 40s."""
+    provider = SlowProvider(
+        Completion(text="", tool_calls=[ToolCall("search_restaurants", {"query": "dosa"})]),
+        Completion(text="", tool_calls=[ToolCall("get_menu", {"restaurant_id": "R001"})]),
+        Completion(text="Here you go."),
+    )
+    agent = GenieAgent(agent_env, provider)
+
+    started = time.perf_counter()
+    arrivals: list[tuple[str, float]] = []
+    async for chunk in stream_turn(agent, "find me a dosa", cart_is_empty=True):
+        event = chunk.split("\n", 1)[0].removeprefix("event: ")
+        arrivals.append((event, time.perf_counter() - started))
+
+    events = [e for e, _ in arrivals]
+    assert events == ["tool", "tool", "reply", "done"]
+
+    first_tool = next(t for e, t in arrivals if e == "tool")
+    reply = next(t for e, t in arrivals if e == "reply")
+    # The first tool event must land well before the turn finishes. Three
+    # model steps at 0.25s each means the reply cannot arrive before ~0.75s,
+    # so a first tool event under half that proves it did not wait.
+    assert first_tool < reply / 2, f"first tool at {first_tool:.2f}s, reply at {reply:.2f}s"
+
+
+async def test_a_disconnected_client_does_not_leave_the_turn_running(agent_env):
+    """Closing the generator early must cancel the loop, or a browser that
+    navigates away keeps burning model calls for a reader that has gone."""
+    provider = SlowProvider(
+        Completion(text="", tool_calls=[ToolCall("search_restaurants", {"query": "dosa"})]),
+        Completion(text="", tool_calls=[ToolCall("get_menu", {"restaurant_id": "R001"})]),
+        Completion(text="Done."),
+    )
+    agent = GenieAgent(agent_env, provider)
+
+    stream = stream_turn(agent, "find me a dosa", cart_is_empty=True)
+    await stream.__anext__()  # take the first tool event
+    await stream.aclose()  # the browser goes away
+    await asyncio.sleep(0.6)  # long enough for the rest of the script
+
+    assert provider.script, "the loop kept running after the client disconnected"
