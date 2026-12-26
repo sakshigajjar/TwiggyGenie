@@ -46,7 +46,12 @@ _FOOD_SIGNAL = re.compile(
     r"\b(biryani|dosa|paneer|chicken|mutton|prawn|crab|fish|egg|noodle|rice|roll|"
     r"curry|salad|bowl|halwa|jamun|kheer|lassi|samosa|chaat|tikka|idli|vada|"
     r"veg|vegetarian|jain|dessert|sweet|spicy|chinese|south indian|north indian|"
-    r"street food|seafood|healthy|lunch|dinner|breakfast|snack)s?\b",
+    r"street food|seafood|healthy|lunch|dinner|breakfast|snack|"
+    # Hinglish. Needed most for short messages: "dal chawal" is two words and
+    # would otherwise be read as contentless, so the gate would ask a question
+    # about a request that already named the food.
+    r"khana|khane|nashta|thali|sabzi|sabji|dal|chawal|roti|naan|mithai|"
+    r"teekha|tikha|masaledar|mirchi|meetha|namkeen|garam|thanda)s?\b",
     re.IGNORECASE,
 )
 
@@ -183,7 +188,9 @@ def decide(
 _BUDGET = re.compile(
     r"(?:under|below|less than|at most|max(?:imum)?|within|upto|up to|budget of)"
     r"\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})"
-    r"|(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:or less|or under|max)",
+    r"|(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:or less|or under|max)"
+    # Hindi puts the amount before the qualifier: "300 ke andar", "300 tak".
+    r"|(?:rs\.?|inr|₹)?\s*(\d{2,5})\s*(?:ke andar|ke under|tak|se kam|ke neeche)",
     re.IGNORECASE,
 )
 
@@ -201,7 +208,7 @@ def extract_budget(text: str) -> int | None:
     match = _BUDGET.search(text or "")
     if not match:
         return None
-    value = match.group(1) or match.group(2)
+    value = match.group(1) or match.group(2) or match.group(3)
     return int(value) if value else None
 
 

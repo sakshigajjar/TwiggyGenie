@@ -30,6 +30,7 @@ from app.agent.providers import LLMProvider, Message, get_provider
 from app.mcp_server.auth import acting_as
 from app.mcp_server.server import mcp
 from app.models import User
+from app.services.preferences import usuals_block
 
 #: Tool calls per user turn. Eight is comfortably above the five a full
 #: order needs (search, menu, add, preview, place) and well below anything
@@ -162,11 +163,21 @@ class GenieAgent:
         #: A limit the user stated in words, carried across turns. Sticky: a
         #: later "yes" does not cancel "under 300".
         self.stated_budget: int | None = None
+        #: G2. Supplied by the route, which has the database session; the
+        #: loop stays free of queries so it can be tested without one.
+        self.usuals: list = []
 
     async def run_turn(self, text: str, cart_is_empty: bool) -> TurnResult:
         """One user message in, one reply out, with every tool call recorded."""
         started = time.perf_counter()
-        decision = decide(text, cart_is_empty, self.consecutive_ambiguous_turns)
+        # With order history, "the usual" and "make it two" have a referent,
+        # so the gate need not treat them as unresolvable.
+        decision = decide(
+            text,
+            cart_is_empty,
+            self.consecutive_ambiguous_turns,
+            has_order_history=bool(self.usuals),
+        )
         blocked = blocked_tools(decision)
         self.stated_budget = extract_budget(text) or self.stated_budget
 
@@ -176,6 +187,11 @@ class GenieAgent:
         messages = [
             Message(role="system", content=SYSTEM_PROMPT),
             Message(role="system", content=profile_block(self.user)),
+        ]
+        history_block = usuals_block(self.usuals)
+        if history_block:
+            messages.append(Message(role="system", content=history_block))
+        messages += [
             Message(role="system", content=turn_instruction(decision)),
             *self.history,
         ]

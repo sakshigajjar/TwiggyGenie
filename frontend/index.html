@@ -276,6 +276,23 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 }
 .composer button:disabled { opacity: 0.45; cursor: default; }
 
+/* Dictation. Hidden entirely where the browser has no speech recognition,
+   rather than shown and broken. */
+.mic {
+  background: transparent !important; color: var(--ink-soft) !important;
+  border: 1px solid var(--line-strong) !important; padding: 0 13px !important;
+  display: grid; place-items: center;
+}
+.mic:hover:not(:disabled) { color: var(--marigold) !important; border-color: var(--marigold) !important; }
+.mic[aria-pressed="true"] {
+  color: var(--marigold-ink) !important; background: var(--nonveg) !important;
+  border-color: var(--nonveg) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mic[aria-pressed="true"] { animation: listening 1.3s ease-in-out infinite; }
+  @keyframes listening { 50% { opacity: 0.6; } }
+}
+
 .thinking { display: inline-flex; gap: 4px; align-items: center; color: var(--ink-faint); font-size: 13px; }
 .thinking i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: block; }
 @media (prefers-reduced-motion: no-preference) {
@@ -311,6 +328,13 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 <form class="composer" id="composer" autocomplete="off">
   <label for="message" class="sr-only" hidden>Message</label>
   <input id="message" placeholder="something spicy under ₹300, no peanuts" disabled>
+  <button type="button" id="mic" class="mic" hidden aria-label="Dictate" title="Dictate">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="11" rx="3"></rect>
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4"></path>
+    </svg>
+  </button>
   <button id="send" disabled>Send</button>
 </form>
 
@@ -516,6 +540,7 @@ async function send(text) {
               waiting.remove();
               answered = true;
               add("bubble genie", data.text);
+              speak(data.text);
               ambiguousTurns = data.asked_question ? ambiguousTurns + 1 : 0;
               history.push({ role: "user", content: text });
               history.push({ role: "assistant", content: data.text });
@@ -541,10 +566,79 @@ async function findLatestOrder() {
   if (orders.length && orders[0].order_id !== trackedOrder) trackOrder(orders[0].order_id);
 }
 
+/* --- Voice ----------------------------------------------------------------
+   Speech recognition and synthesis are browser APIs, so this adds no
+   dependency and no server cost. Recognition is set to en-IN: the menu is
+   full of Indian dish names and the default en-US model mangles them.
+
+   Spoken replies are stripped of markdown and truncated — reading three
+   paragraphs of bullet points aloud is worse than not speaking at all.
+-------------------------------------------------------------------------- */
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const micBtn = document.getElementById("mic");
+let recogniser = null;
+let speakReplies = false;
+
+if (SpeechRecognition) {
+  micBtn.hidden = false;
+  recogniser = new SpeechRecognition();
+  recogniser.lang = "en-IN";
+  recogniser.interimResults = true;
+  recogniser.continuous = false;
+
+  let finalText = "";
+  recogniser.addEventListener("result", (event) => {
+    let interim = "";
+    finalText = "";
+    for (const result of event.results) {
+      if (result.isFinal) finalText += result[0].transcript;
+      else interim += result[0].transcript;
+    }
+    input.value = (finalText + interim).trim();
+  });
+  recogniser.addEventListener("end", () => {
+    micBtn.setAttribute("aria-pressed", "false");
+    const said = input.value.trim();
+    // Speaking a request implies wanting one back.
+    if (said) { speakReplies = true; send(said); }
+  });
+  recogniser.addEventListener("error", (event) => {
+    micBtn.setAttribute("aria-pressed", "false");
+    if (event.error !== "aborted" && event.error !== "no-speech") {
+      add("notice", `Could not hear that (${event.error}). Type it instead.`);
+    }
+  });
+
+  micBtn.addEventListener("click", () => {
+    if (micBtn.getAttribute("aria-pressed") === "true") { recogniser.stop(); return; }
+    window.speechSynthesis?.cancel();
+    input.value = "";
+    micBtn.setAttribute("aria-pressed", "true");
+    recogniser.start();
+  });
+}
+
+function speak(text) {
+  if (!speakReplies || !window.speechSynthesis) return;
+  const plain = text
+    .replace(/\*\*(.+?)\*\*/g, "$1")      // bold
+    .replace(/[*_`#]/g, "")
+    .replace(/Rs\s?(\d+)/g, "$1 rupees")
+    .replace(/\s+/g, " ")
+    .trim();
+  const utterance = new SpeechSynthesisUtterance(plain.slice(0, 420));
+  utterance.lang = "en-IN";
+  utterance.rate = 1.05;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
+}
+
 composer.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (text) send(text);
+  if (!text) return;
+  speakReplies = false;  // typed in, so answer on screen only
+  send(text);
 });
 
 (async function start() {

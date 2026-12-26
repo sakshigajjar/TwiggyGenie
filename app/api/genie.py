@@ -21,6 +21,7 @@ from app.agent.providers import Message
 from app.api.deps import SessionDep
 from app.services.auth import user_for_token
 from app.services.cart import load_cart
+from app.services.preferences import usual_orders
 
 router = APIRouter(prefix="/api/genie", tags=["genie"])
 
@@ -74,6 +75,7 @@ async def chat(
     _, items = await load_cart(session, user)
 
     agent = GenieAgent(user)
+    agent.usuals = await usual_orders(session, user)
     agent.history = [Message(role=t.role, content=t.content) for t in body.history]
     agent.consecutive_ambiguous_turns = body.ambiguous_turns
 

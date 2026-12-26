@@ -216,3 +216,60 @@ def test_the_minutes_in_intent_one_are_not_read_as_a_budget():
         extract_budget("order something spicy under 300 that arrives in 30 minutes, no peanuts")
         == 300
     )
+
+
+# --- Hinglish ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dal chawal",            # two words; without Hinglish terms this reads as contentless
+        "paneer ki sabzi chahiye",
+        "ek thali bhejo",
+        "kuch teekha mangwa do",
+        "mithai chahiye",
+        "garam khana",
+    ],
+)
+def test_hinglish_requests_are_actionable(text):
+    """A named dish in Hinglish is as specific as one in English. Asking
+    "what would you like?" after "dal chawal" wastes the user's turn."""
+    from app.agent.policy import Ambiguity, classify
+
+    assert classify(text, cart_is_empty=True) is Ambiguity.NONE
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("kuch teekha mangwa do 300 ke andar", 300),
+        ("mujhe kuch meetha chahiye 150 tak", 150),
+        ("500 se kam ka order", 500),
+        ("₹250 ke neeche kuch bhejo", 250),
+    ],
+)
+def test_hinglish_budgets_are_extracted(text, expected):
+    """Hindi puts the amount before the qualifier — "300 ke andar", not
+    "under 300" — so the English-only pattern missed every one of these."""
+    from app.agent.policy import extract_budget
+
+    assert extract_budget(text) == expected
+
+
+@pytest.mark.parametrize("text", ["haan", "haan bhejo", "theek hai", "ji", "kar do"])
+def test_hinglish_affirmatives_place_the_order(text):
+    """confirm_before_order depends on recognising agreement. A "haan" that
+    reads as ambiguous would stall the order at the preview forever."""
+    decision = decide(text, cart_is_empty=False, consecutive_ambiguous_turns=1)
+    assert decision.action is Action.ACT
+    assert decision.may_mutate is True
+
+
+@pytest.mark.parametrize("text", ["bhookh lagi hai", "jaldi kuch bhejo", "kuch bhi"])
+def test_vague_hinglish_still_gets_a_question(text):
+    """Translating the vagueness does not remove it — "I'm hungry" names no
+    dish in either language."""
+    from app.agent.policy import Ambiguity, classify
+
+    assert classify(text, cart_is_empty=True) is Ambiguity.CONTENTLESS
