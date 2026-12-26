@@ -46,6 +46,11 @@
   --refused:       #9b2c2c;
   --blocked:       #8a6d1f;
 
+  /* Ticket stock. Pale and faintly warm against the green-biased ground, so
+     the docket reads as a different material rather than another panel. */
+  --paper:         #fcfbf2;
+  --paper-ink:     #1a1d12;
+
   --radius:   3px;
   --radius-lg: 6px;
 
@@ -71,6 +76,8 @@
     --ok:           #4fbf72;
     --refused:      #e07a7a;
     --blocked:      #d9b65a;
+    --paper:        #20261a;
+    --paper-ink:    #e4e8d8;
   }
 }
 /* The viewer's own toggle must win over the OS preference, both ways. */
@@ -79,12 +86,14 @@
   --line-strong:#c3c9ba; --ink:#16190f; --ink-soft:#5c6352; --ink-faint:#8b9280;
   --marigold:#cc6b00; --marigold-ink:#ffffff; --veg:#1a7f3c; --nonveg:#9b2c2c;
   --egg:#b8860b; --ok:#1a7f3c; --refused:#9b2c2c; --blocked:#8a6d1f;
+  --paper:#fcfbf2; --paper-ink:#1a1d12;
 }
 :root[data-theme="dark"] {
   --ground:#11140f; --surface:#181c15; --surface-sunk:#0c0f0a; --line:#2a2f24;
   --line-strong:#3d4435; --ink:#e9ece3; --ink-soft:#a2ab96; --ink-faint:#717a66;
   --marigold:#e8902c; --marigold-ink:#1a1405; --veg:#4fbf72; --nonveg:#e07a7a;
   --egg:#d9a93a; --ok:#4fbf72; --refused:#e07a7a; --blocked:#d9b65a;
+  --paper:#20261a; --paper-ink:#e4e8d8;
 }
 
 * { box-sizing: border-box; }
@@ -155,36 +164,56 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   border-left: 2px solid var(--refused); padding-left: 10px;
 }
 
-/* --- the docket: the point of the product -------------------------------- */
+/* --- SIGNATURE: the docket ------------------------------------------------
+   The one element this interface is remembered by. Agent traces are usually
+   a collapsed grey disclosure triangle; here the machine's work is printed
+   on a torn kitchen order ticket, because that is what a restaurant actually
+   hands the line. The scalloped edges are a CSS mask over the page ground,
+   so the ticket reads as torn from a roll rather than drawn as a box.
+   Everything else on the page stays deliberately quiet so this can be loud.
+-------------------------------------------------------------------------- */
 .docket {
-  align-self: flex-start; width: min(100%, 64ch);
-  background: var(--surface-sunk); border: 1px solid var(--line);
-  border-radius: var(--radius); overflow: hidden;
+  align-self: flex-start; width: min(100%, 60ch); position: relative;
+  background: var(--paper); color: var(--paper-ink);
+  padding: 9px 0 11px; margin: 2px 0;
   font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
 }
+/* Torn top and bottom, punched out of the ticket by the page colour. */
+.docket::before, .docket::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 5px;
+  background: radial-gradient(circle at 4px 0, var(--ground) 4px, transparent 4.5px);
+  background-size: 8px 5px;
+}
+.docket::before { top: 0; }
+.docket::after  { bottom: 0; transform: rotate(180deg); }
+
 .docket-head {
-  display: flex; justify-content: space-between; padding: 5px 10px;
-  border-bottom: 1px dashed var(--line-strong); color: var(--ink-faint);
-  text-transform: uppercase; letter-spacing: 0.08em; font-size: 10px;
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 2px 12px 7px; margin-bottom: 4px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--paper-ink) 35%, transparent);
+  color: color-mix(in srgb, var(--paper-ink) 62%, transparent);
+  /* Wide tracking on the micro-label against tight tracking in the wordmark:
+     the type contrast does the work a second typeface would. */
+  text-transform: uppercase; letter-spacing: 0.22em; font-size: 9px; font-weight: 600;
 }
 .call {
-  display: grid; grid-template-columns: 14px minmax(0,1fr) auto;
-  gap: 9px; align-items: baseline; padding: 4px 10px;
+  display: grid; grid-template-columns: 13px minmax(0,1fr) auto;
+  gap: 9px; align-items: baseline; padding: 3px 12px 3px 10px;
   border-left: 2px solid transparent;
 }
-.call + .call { border-top: 1px solid var(--line); }
 .call .glyph { font-weight: 700; }
-.call.ok    { border-left-color: var(--ok); }
+.call.ok    { border-left-color: color-mix(in srgb, var(--ok) 70%, transparent); }
 .call.ok    .glyph { color: var(--ok); }
-.call.no    { border-left-color: var(--refused); background: color-mix(in srgb, var(--refused) 7%, transparent); }
+.call.no    { border-left-color: var(--refused); background: color-mix(in srgb, var(--refused) 10%, transparent); }
 .call.no    .glyph { color: var(--refused); }
-.call.block { border-left-color: var(--blocked); background: color-mix(in srgb, var(--blocked) 9%, transparent); }
+.call.block { border-left-color: var(--blocked); background: color-mix(in srgb, var(--blocked) 12%, transparent); }
 .call.block .glyph { color: var(--blocked); }
 .call .what { overflow-wrap: anywhere; }
-.call .what b { font-weight: 600; }
-.call .args { color: var(--ink-faint); }
-.call .meta { color: var(--ink-faint); white-space: nowrap; }
-.call .rule { color: var(--refused); font-weight: 600; }
+.call .what b { font-weight: 700; letter-spacing: -0.01em; }
+.call .args, .call .meta { color: color-mix(in srgb, var(--paper-ink) 55%, transparent); }
+.call .meta { white-space: nowrap; }
+.call .rule { color: var(--refused); font-weight: 700; letter-spacing: 0.02em; }
 
 @media (prefers-reduced-motion: no-preference) {
   .call { animation: land 220ms ease-out both; }
@@ -261,7 +290,6 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 
 <header class="masthead">
   <div class="wordmark">Twiggy <span>Genie</span></div>
-  <div class="standfirst">ordering over MCP — every tool call shown</div>
   <div class="profile" id="profile"><span class="pill">starting a session…</span></div>
 </header>
 
