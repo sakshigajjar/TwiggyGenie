@@ -266,6 +266,17 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .dish:hover:not(:disabled) { border-color: var(--marigold); }
 .dish:disabled { opacity: 0.5; cursor: default; }
 .dish .price { font-family: var(--mono); font-size: 12px; color: var(--ink-faint); }
+.guest .refusal {
+  font-size: 13px; color: var(--refused); padding: 8px 10px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--refused) 10%, transparent);
+}
+/* Guests are usually on a phone, where the rail is hidden — but the cart is
+   the only feedback they get, so it stacks underneath instead. */
+@media (max-width: 860px) {
+  body.guest-mode .ticket {
+    display: flex; border-left: 0; border-top: 1px solid var(--line);
+  }
+}
 
 /* Lifecycle as a stepper: state reads from shape, not only from the word. */
 .steps { display: flex; flex-direction: column; gap: 0; }
@@ -541,6 +552,16 @@ async function startGuest(code) {
   composer.remove();
   document.getElementById("share").hidden = true;
 
+  // The masthead's placeholder is replaced by the host bootstrap, which a
+  // guest never runs. Say what they actually are instead of leaving them on
+  // "starting a session…" forever.
+  const profile = document.getElementById("profile");
+  const chips = (...pills) => {
+    profile.innerHTML = pills.map((p) => `<span class="pill">${p}</span>`).join("");
+  };
+  chips("group order", "you're a guest");
+  document.body.classList.add("guest-mode");
+
   const panel = document.createElement("div");
   panel.className = "guest";
   log.appendChild(panel);
@@ -552,6 +573,7 @@ async function startGuest(code) {
   };
 
   if (!(await refresh())) {
+    chips("group order", "link closed");
     panel.innerHTML = `<p class="lede">That group link isn't open any more. Ask whoever
       sent it for a fresh one — a link closes as soon as the order is placed.</p>`;
     return;
@@ -559,12 +581,14 @@ async function startGuest(code) {
 
   const menuRes = await fetch(`/api/group/${code}/menu`);
   if (!menuRes.ok) {
+    chips("group order", "waiting for the host");
     panel.innerHTML = `<p class="lede">You're in the group order. Nobody has picked a
       restaurant yet — once the host adds the first dish, the menu shows up here.</p>`;
     return;
   }
 
   const { restaurant, dishes } = await menuRes.json();
+  chips("group order", restaurant.name, "you're a guest");
   const note = document.createElement("p");
   note.className = "lede";
   note.innerHTML = `You're adding to a shared cart from <strong>${restaurant.name}</strong>.
@@ -572,6 +596,11 @@ async function startGuest(code) {
     their address. You're seeing only dishes that fit the host's diet and allergens,
     because the whole order is ordered under their profile.`;
   panel.appendChild(note);
+
+  const refusal = document.createElement("div");
+  refusal.className = "refusal";
+  refusal.hidden = true;
+  panel.appendChild(refusal);
 
   const grid = document.createElement("div");
   grid.className = "dishes";
@@ -589,7 +618,15 @@ async function startGuest(code) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ dish_id: dish.id }),
       });
-      if (res.ok) renderCart((await res.json()).cart);
+      const body = await res.json();
+      if (res.ok) {
+        renderCart(body.cart);
+        refusal.hidden = true;
+      } else {
+        refusal.hidden = false;
+        refusal.textContent =
+          body.detail?.error_message ?? body.detail ?? "That one couldn't be added.";
+      }
       button.disabled = false;
     });
     grid.appendChild(button);
