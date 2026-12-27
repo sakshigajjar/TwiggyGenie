@@ -8,9 +8,9 @@ agent. All three call the same services and share the same Pydantic models.
 `BUILT` works and is tested · `PLANNED` designed, not yet written ·
 `OPEN` a decision is still outstanding (see `DECISIONS.md`).
 
-All 17 decisions are now closed; nothing in this document is `OPEN`.
+All 20 decisions are now closed; nothing in this document is `OPEN`.
 
-Decisions referenced as D1–D17 are recorded in `DECISIONS.md` with the
+Decisions referenced as D1–D20 are recorded in `DECISIONS.md` with the
 alternatives that were rejected and why.
 
 ---
