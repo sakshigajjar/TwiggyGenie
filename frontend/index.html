@@ -124,6 +124,9 @@ body {
 .profile {
   margin-left: auto; display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
   font-size: 12px; font-family: var(--mono);
+  /* The whole strip is the way into the profile editor, not just the pill
+     that says "edit" — the pills are what you are coming to change. */
+  cursor: pointer;
 }
 .pill {
   border: 1px solid var(--line-strong); border-radius: 999px;
@@ -131,6 +134,16 @@ body {
 }
 .pill.diet { border-color: var(--veg); color: var(--veg); }
 .pill.allergen { border-color: var(--nonveg); color: var(--nonveg); }
+/* Pills that are really buttons — "edit", "sign out". A button does not
+   inherit the strip's mono face on its own, so they drifted into the UA
+   font and sat a pixel off the rest. More specific than .pill, less than
+   .pill.diet, so the diet and allergen colours still win. */
+button.pill {
+  font: inherit; background: transparent; cursor: pointer;
+}
+button.pill:hover { color: var(--marigold); border-color: var(--marigold); }
+/* A group guest has no account of their own, so their pills stay inert. */
+body.guest-mode .profile { cursor: default; }
 
 /* The Indian packaging mark: outlined square, filled dot. Carries diet
    information faster than any word can. */
@@ -387,12 +400,18 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
    The demo diner stays one click away. An app that makes a reviewer create
    an account before seeing anything is worse than one with no accounts. */
 .gate {
-  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+  position: fixed; inset: 0; z-index: 20; padding: 20px;
   background: color-mix(in srgb, var(--ground) 92%, transparent);
-  backdrop-filter: blur(3px); padding: 20px;
+  backdrop-filter: blur(3px);
+  /* Flex with `margin: auto` on the card, not `place-items: center`. A
+     centred grid item taller than its container overflows past the top edge
+     with no way to scroll back to it — on a 620px-tall window that put the
+     "continue as a demo diner" link off-screen and unclickable, which locks
+     a short laptop or a landscape phone out of the app entirely. */
+  display: flex; overflow-y: auto;
 }
 .gate-card {
-  width: min(100%, 400px); background: var(--surface);
+  width: min(100%, 400px); margin: auto; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius-lg);
   padding: 22px; display: flex; flex-direction: column; gap: 14px;
   box-shadow: 0 10px 40px color-mix(in srgb, var(--ink) 12%, transparent);
@@ -426,7 +445,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 9px;
   cursor: pointer;
 }
-.checks input { margin: 0; }
+.checks input { margin: 0; accent-color: var(--marigold); }
 .gate .primary {
   font: inherit; font-weight: 600; cursor: pointer; padding: 9px 14px;
   background: var(--marigold); color: var(--marigold-ink);
@@ -605,6 +624,45 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
     <div class="err" id="gate-error" role="alert"></div>
     <button class="primary" id="gate-submit" type="button">Create account</button>
     <button class="linkish" id="gate-demo" type="button">Skip — continue as a demo diner</button>
+  </div>
+</div>
+
+<!-- Profile editor. Deliberately the same overlay furniture as the sign-in
+     gate: one visual language for "a small form, over everything else",
+     rather than a second kind of modal nobody has seen before. -->
+<div class="gate" id="prof" hidden>
+  <div class="gate-card" role="dialog" aria-modal="true" aria-labelledby="prof-title">
+    <h2 id="prof-title">Your profile</h2>
+    <p class="sub">The server enforces these on every tool call, so they hold
+      whichever assistant you order from — not just this page.</p>
+
+    <div class="field">
+      <label for="prof-diet">Diet</label>
+      <select id="prof-diet">
+        <option value="nonveg">No restriction</option>
+        <option value="eggetarian">Eggetarian</option>
+        <option value="veg">Vegetarian</option>
+        <option value="jain">Jain</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Allergens</label>
+      <div class="checks" id="prof-allergens"></div>
+    </div>
+    <div class="field">
+      <label for="prof-city">City</label>
+      <select id="prof-city"></select>
+      <span class="hint">Changing city moves your delivery point to that city centre.</span>
+    </div>
+    <div class="field">
+      <label for="prof-budget">Usual budget</label>
+      <input id="prof-budget" type="number" min="0" step="50">
+      <span class="hint">Orders above this get flagged; above ₹2,000 needs a second yes.</span>
+    </div>
+
+    <div class="err" id="prof-error" role="alert"></div>
+    <button class="primary" id="prof-save" type="button">Save changes</button>
+    <button class="linkish" id="prof-cancel" type="button">Cancel</button>
   </div>
 </div>
 
@@ -1318,6 +1376,134 @@ async function continueAsDemo() {
   gateSubmit.disabled = false;
 }
 
+/* --- profile editing ------------------------------------------------------
+   PATCH /api/me has existed since day two and the page only ever read the
+   profile, so the one thing a diner most wants to change — "actually, no
+   dairy tonight" — meant signing up again.
+
+   Two things worth saying out loud. First, a demo diner is a real user row
+   with a real token, so they edit exactly like anyone else; the only thing
+   me.email gates is signing out. Second, we send only the fields that
+   actually changed: ProfileUpdate treats a missing field as "leave it", and
+   resending city would silently reset the address to the city centre.
+-------------------------------------------------------------------------- */
+let currentProfile = null;
+
+const profEditor = document.getElementById("prof");
+const profError = document.getElementById("prof-error");
+const profSave = document.getElementById("prof-save");
+
+function buildProfileOptions() {
+  const box = document.getElementById("prof-allergens");
+  for (const name of ALLERGENS) {
+    const label = el("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.value = name;
+    label.append(check, name.replace("_", " "));
+    box.appendChild(label);
+  }
+  const city = document.getElementById("prof-city");
+  for (const name of CITIES) {
+    const option = document.createElement("option");
+    option.value = option.textContent = name;
+    city.appendChild(option);
+  }
+}
+
+function openProfileEditor() {
+  // No profile yet means the session is still booting, or this is a group
+  // guest who has no account of their own to edit.
+  if (!currentProfile) return;
+  profError.textContent = "";
+  document.getElementById("prof-diet").value = currentProfile.diet;
+  for (const check of document.querySelectorAll("#prof-allergens input")) {
+    check.checked = currentProfile.allergens.includes(check.value);
+  }
+  document.getElementById("prof-city").value = currentProfile.city;
+  document.getElementById("prof-budget").value =
+    currentProfile.default_budget === null ? "" : String(currentProfile.default_budget);
+  profEditor.hidden = false;
+  document.getElementById("prof-diet").focus();
+}
+
+function closeProfileEditor() {
+  profEditor.hidden = true;
+  profError.textContent = "";
+}
+
+/* Order is not meaningful in an allergen list, so compare them as sets. */
+function sameAllergens(a, b) {
+  return a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
+}
+
+/* FastAPI's `detail` is a plain string for our own refusals, an object with
+   error_message for a guardrail, and an array of objects for a 422 from the
+   schema. All three have to come out as text we can hand to textContent. */
+function detailText(data, fallback) {
+  const detail = data && data.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail.error_message === "string") return detail.error_message;
+  if (Array.isArray(detail) && detail[0] && typeof detail[0].msg === "string") return detail[0].msg;
+  return fallback;
+}
+
+async function saveProfile() {
+  if (!currentProfile) return;
+  const body = {};
+
+  const diet = document.getElementById("prof-diet").value;
+  if (diet && diet !== currentProfile.diet) body.diet = diet;
+
+  const allergens = [...document.querySelectorAll("#prof-allergens input:checked")]
+    .map((check) => check.value);
+  if (!sameAllergens(allergens, currentProfile.allergens)) body.allergens = allergens;
+
+  const city = document.getElementById("prof-city").value;
+  if (city && city !== currentProfile.city) body.city = city;
+
+  // Blank means "leave the budget alone", not "remove it" — a PATCH has no
+  // way to express "no budget", so clearing the box is a no-op on purpose.
+  const typed = document.getElementById("prof-budget").value.trim();
+  if (typed !== "") {
+    const budget = Number(typed);
+    if (!Number.isInteger(budget) || budget < 0) {
+      profError.textContent = "Budget has to be a whole number of rupees, or left empty.";
+      return;
+    }
+    if (budget !== currentProfile.default_budget) body.budget = budget;
+  }
+
+  if (Object.keys(body).length === 0) {
+    closeProfileEditor();
+    return;
+  }
+
+  profSave.disabled = true;
+  profError.textContent = "";
+  try {
+    const res = await fetch("/api/me", {
+      method: "PATCH",
+      headers: authed({ "content-type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      profError.textContent = detailText(data, "That change did not save.");
+      return;
+    }
+    // The response is the profile as the server now holds it — including any
+    // normalisation it did, like a city name's casing. Render that, not what
+    // we typed, so the pills can never disagree with the guardrails.
+    renderProfile(data);
+    closeProfileEditor();
+  } catch {
+    profError.textContent = "Could not reach the server. Try again.";
+  } finally {
+    profSave.disabled = false;
+  }
+}
+
 /* --- Voice ----------------------------------------------------------------
    Speech recognition and synthesis are browser APIs, so this adds no
    dependency and no server cost. Recognition is set to en-IN: the menu is
@@ -1585,6 +1771,9 @@ async function begin(bearer, profile) {
 }
 
 function renderProfile(me) {
+  // Single place the page learns what the profile is, so the editor can
+  // never pre-fill from something staler than the pills on screen.
+  currentProfile = me;
   const diet = el("span", "pill diet");
   diet.append(el("span", `mark ${me.diet === "nonveg" ? "nonveg" : "veg"}`), me.diet);
   const pills = [
@@ -1593,6 +1782,14 @@ function renderProfile(me) {
     el("span", "pill", me.city),
     el("span", "pill", `budget ${rupees(me.default_budget)}`),
   ];
+  // Every diner can edit, demo ones included — they are a real user row with
+  // a real token, and the pills are read-only without this.
+  const edit = el("button", "pill", "edit");
+  edit.type = "button";
+  edit.title = "Edit diet, allergens, city and budget";
+  edit.addEventListener("click", openProfileEditor);
+  pills.push(edit);
+
   // A real account can sign out; a demo diner has nothing to sign out of.
   if (me.email) {
     const out = el("button", "pill", "sign out");
@@ -1613,6 +1810,25 @@ function renderProfile(me) {
   if (group) return startGuest(group);
 
   buildGateOptions();
+  buildProfileOptions();
+
+  // The strip itself opens the editor. Pills that are buttons — "edit",
+  // "sign out" — carry their own handlers, so skip anything that landed on
+  // one rather than firing twice or signing the user out of the wrong click.
+  // Set here rather than in the markup: a group guest returns above this
+  // line, and telling them to edit a profile they do not have is a lie.
+  const strip = document.getElementById("profile");
+  strip.title = "Edit your profile";
+  strip.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    openProfileEditor();
+  });
+  profSave.addEventListener("click", saveProfile);
+  document.getElementById("prof-cancel").addEventListener("click", closeProfileEditor);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !profEditor.hidden) closeProfileEditor();
+  });
+
   document.getElementById("tab-signup").addEventListener("click", () => setGateMode("signup"));
   document.getElementById("tab-login").addEventListener("click", () => setGateMode("login"));
   gateSubmit.addEventListener("click", submitGate);
