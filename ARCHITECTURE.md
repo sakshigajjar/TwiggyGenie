@@ -95,16 +95,22 @@ sequenceDiagram
     U->>T: preview_order()
     T->>G: re-run G1/G2/G5/G6 on the whole cart
     T->>G: G3 — subtotal over Rs 2000?
+    T->>D: INSERT budget_acknowledgements (refused_at)
     G-->>T: BUDGET_EXCEEDED, requires_reconfirm
     U->>T: preview_order(acknowledge_budget=true)
+    Note over D: honoured only if it matches a refusal<br/>the server itself recorded
     T->>D: INSERT order_confirmations<br/>(cart_fingerprint, expires_at, requires_high_value_confirm)
     T-->>U: confirmation_id + cart + delivery_fee + total + ETA
 
     U->>T: place_order(confirmation_id)
+    T->>D: SELECT the confirmation — peek, do not spend
+    T->>S: G10 — fingerprint still matches the cart?
+    T->>G: G3 — over Rs 2000 and not acknowledged?
+    Note over T: both refuse with the ticket INTACT.<br/>A fixable refusal must not burn it.
     T->>D: UPDATE ... SET consumed_at = now()<br/>WHERE id AND user_id AND consumed_at IS NULL<br/>AND expires_at > now() RETURNING ...
     Note over D: zero rows = refuse.<br/>Validity and consumption are one statement.
-    T->>S: compare returned fingerprint to the cart's current hash (G10)
-    T->>G: re-run G1/G2/G5 one last time
+    T->>G: re-run G1/G2/G5 — the profile may have changed
+    Note over T: this one refuses with the ticket SPENT:<br/>the cart is unsafe, so re-previewing is the only way on
     T->>D: INSERT order + order_items + order_events(PLACED), clear cart
     T-->>U: order_id, ETA, total
 ```
@@ -118,7 +124,16 @@ Three things in that trace are deliberate and will be asked about:
 2. **The confirmation check and its consumption are one SQL statement**, so two
    concurrent `place_order` calls carrying the same id cannot both win.
 3. **The ₹2000 re-ask is a two-call protocol**, not a sentence in a prompt. It
-   holds for a caller that never reads our prompt.
+   holds for a caller that never reads our prompt. The acknowledgement is a
+   *reference*, not a claim: the server records its own refusal and only
+   honours an acknowledgement that matches one, so a model cannot assert
+   `acknowledge_budget=true` on the first call and skip the gate. An eval run
+   did exactly that and ordered Rs 2,860.
+4. **Refusals are ordered by whether the caller can fix them.** The fingerprint
+   and budget checks run on a *peek* and leave the ticket usable; only the
+   final re-check, where the cart itself has become unsafe, spends it. Telling
+   someone "acknowledge the amount" and then invalidating their confirmation
+   would force a pointless second preview.
 
 ---
 
