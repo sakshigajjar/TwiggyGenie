@@ -202,12 +202,15 @@ class GenieAgent:
         text: str,
         cart_is_empty: bool,
         on_tool: Callable[[TraceEntry], Awaitable[None]] | None = None,
+        on_text: Callable[[str], Awaitable[None]] | None = None,
     ) -> TurnResult:
         """One user message in, one reply out, with every tool call recorded.
 
-        `on_tool` is awaited as each call lands, which is what makes the SSE
-        trace arrive during the turn rather than after it. Optional, because
-        the eval harness and the tests only want the finished TurnResult.
+        `on_tool` is awaited as each call lands and `on_text` as each chunk
+        of the reply is generated, which is what makes the SSE trace and the
+        reply arrive *during* the turn rather than after it. Both optional,
+        because the eval harness and the tests only want the finished
+        TurnResult.
         """
         started = time.perf_counter()
         pacing_ms.set(0.0)
@@ -257,7 +260,12 @@ class GenieAgent:
 
                 for _step in range(MAX_STEPS):
                     try:
-                        completion = await self.provider.complete(messages, tools)
+                        if on_text is not None and self.provider.supports_streaming():
+                            completion = await self.provider.stream_complete(
+                                messages, tools, on_text
+                            )
+                        else:
+                            completion = await self.provider.complete(messages, tools)
                     except Exception as exc:
                         result.error = f"{type(exc).__name__}: {exc}"
                         result.reply = (
@@ -394,16 +402,27 @@ async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> Asyn
     over the final paragraph would animate the least interesting part. The
     tool calls are the thing worth watching, and those are now live.
     """
-    queue: asyncio.Queue[TraceEntry] = asyncio.Queue()
-    task = asyncio.create_task(agent.run_turn(text, cart_is_empty, on_tool=queue.put))
+    # One queue carries both kinds of event so they stay in the order they
+    # actually happened: a tool call that lands mid-sentence appears there.
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    async def push_tool(entry: TraceEntry) -> None:
+        await queue.put(("tool", asdict(entry)))
+
+    async def push_text(chunk: str) -> None:
+        await queue.put(("delta", {"text": chunk}))
+
+    task = asyncio.create_task(
+        agent.run_turn(text, cart_is_empty, on_tool=push_tool, on_text=push_text)
+    )
 
     try:
         while not task.done() or not queue.empty():
             try:
-                entry = await asyncio.wait_for(queue.get(), timeout=0.2)
+                kind, payload = await asyncio.wait_for(queue.get(), timeout=0.2)
             except TimeoutError:
                 continue  # nothing yet; loop back and re-check whether the turn ended
-            yield _sse("tool", asdict(entry))
+            yield _sse(kind, payload)
 
         result = await task
     finally:
@@ -414,6 +433,8 @@ async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> Asyn
 
     if result.error:
         yield _sse("error", {"message": result.error})
+    # The reply is still sent whole after the deltas. A client that ignored
+    # them still gets the complete text, and the eval harness depends on it.
     yield _sse(
         "reply",
         {

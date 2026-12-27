@@ -9,6 +9,7 @@ gate and the step cap are all enforced here, not in the prompt.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -473,3 +474,76 @@ async def test_a_disconnected_client_does_not_leave_the_turn_running(agent_env):
     await asyncio.sleep(0.6)  # long enough for the rest of the script
 
     assert provider.script, "the loop kept running after the client disconnected"
+
+
+# --- the reply streams, it does not arrive whole ---------------------------
+
+
+class StreamingProvider(ScriptedProvider):
+    """A provider that emits its final text in pieces, like a real one."""
+
+    def supports_streaming(self) -> bool:
+        return True
+
+    async def stream_complete(self, messages, tools, on_text):
+        completion = await self.complete(messages, tools)
+        if completion.text and not completion.tool_calls:
+            for word in completion.text.split(" "):
+                await on_text(word + " ")
+                await asyncio.sleep(0.02)
+        return completion
+
+
+async def test_the_reply_arrives_in_pieces(agent_env):
+    provider = StreamingProvider(
+        Completion(text="", tool_calls=[ToolCall("view_cart", {})]),
+        Completion(text="Here are three South Indian places near you."),
+    )
+    agent = GenieAgent(agent_env, provider)
+
+    events = []
+    async for chunk in stream_turn(agent, "what is in my cart", cart_is_empty=True):
+        events.append(chunk.split("\n", 1)[0].removeprefix("event: "))
+
+    assert "delta" in events, "the reply never streamed"
+    assert events.count("delta") > 1, "one delta is not streaming"
+    # Order matters: the tool call happened first, so it must appear first.
+    assert events.index("tool") < events.index("delta")
+    assert events.index("delta") < events.index("reply")
+    assert events[-1] == "done"
+
+
+async def test_the_whole_reply_is_still_sent_after_the_deltas(agent_env):
+    """A client that ignores deltas must still get the full text, and the
+    eval harness reads exactly that field."""
+    provider = StreamingProvider(Completion(text="Added the dosa to your cart."))
+    agent = GenieAgent(agent_env, provider)
+
+    reply = None
+    deltas = []
+    async for chunk in stream_turn(agent, "add a dosa", cart_is_empty=True):
+        head, _, body = chunk.partition("\n")
+        event = head.removeprefix("event: ")
+        payload = json.loads(body.removeprefix("data: ").strip())
+        if event == "delta":
+            deltas.append(payload["text"])
+        elif event == "reply":
+            reply = payload["text"]
+
+    assert reply == "Added the dosa to your cart."
+    assert "".join(deltas).strip() == reply
+
+
+async def test_a_provider_without_streaming_still_works(agent_env):
+    """supports_streaming() defaults to False, so an unported provider is
+    not broken — the reply simply arrives whole."""
+    provider = ScriptedProvider(Completion(text="No streaming here."))
+    assert provider.supports_streaming() is False
+
+    agent = GenieAgent(agent_env, provider)
+    events = []
+    async for chunk in stream_turn(agent, "hello", cart_is_empty=True):
+        events.append(chunk.split("\n", 1)[0].removeprefix("event: "))
+
+    assert "delta" not in events
+    assert events == ["reply", "done"]
