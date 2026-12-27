@@ -301,6 +301,15 @@ the dataset, so no number here has to be taken on trust.
 
 ---
 
+## Walkthrough
+
+[`WALKTHROUGH.md`](WALKTHROUGH.md) explains the system the way it would be
+defended out loud: every endpoint and tool, the guardrails, the agent loop,
+and the three questions the brief says the review will ask — why the
+confirmation id lives in code, how the agent decides to ask versus act, and
+one eval failure and what changed. Every file reference in it is checked
+against the code.
+
 ## Architecture
 
 Full detail in [`ARCHITECTURE.md`](ARCHITECTURE.md); every design choice and
