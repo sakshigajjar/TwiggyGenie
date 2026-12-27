@@ -145,7 +145,7 @@ body {
 
 /* --- layout -------------------------------------------------------------- */
 main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-height: 0; }
-@media (max-width: 860px) { main { grid-template-columns: minmax(0,1fr); } .ticket { display: none; } }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0,1fr); } }
 
 #log {
   overflow-y: auto; padding: 22px 20px 8px;
@@ -242,6 +242,11 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   padding: 18px 16px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 20px;
 }
+/* Hiding the rail must come *after* the rule above that sets display:flex.
+   Same specificity, so source order decides — it used to live up with the
+   grid rule and lost, which meant the cart rail never hid on a phone. */
+@media (max-width: 860px) { .ticket { display: none; } }
+
 .ticket h2 {
   margin: 0 0 9px; font-size: 10px; text-transform: uppercase;
   letter-spacing: 0.1em; color: var(--ink-faint); font-weight: 600;
@@ -297,7 +302,15 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   font-size: 11.5px; color: var(--ink-soft);
 }
 .card .teaser span { display: flex; justify-content: space-between; gap: 8px; }
-.card .teaser .p { font-family: var(--mono); color: var(--ink-faint); }
+.card .teaser .p { font-family: var(--mono); color: var(--ink-faint); flex: none; }
+/* Mark and name travel together; only the price is pushed right. Without
+   this the name floated in the middle of the row. */
+.card .teaser .who {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.card .teaser .who > span:last-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* Dishes are a grid rather than a rail: a menu is browsed, not swiped. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 8px; }
@@ -585,7 +598,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
       <div class="field" style="margin-top:10px">
         <label for="gate-budget">Usual budget</label>
         <input id="gate-budget" type="number" min="0" step="50" value="500">
-        <span class="hint">Orders above this get flagged; above Rs 2,000 always needs a second yes.</span>
+        <span class="hint">Orders above this get flagged; above ₹2,000 needs a second yes.</span>
       </div>
     </div>
 
@@ -715,7 +728,8 @@ function renderCall(docket, call) {
   // restaurant text is data, so it never gets parsed as anything.
   row.append(
     el("span", "glyph", glyph),
-    el("span", "what", null, [el("b", null, call.tool), el("span", "args", args)]),
+    el("span", "what", null, [el("b", null, call.tool), document.createTextNode(" "),
+                              el("span", "args", args)]),
     el("span", "meta", right),
   );
   if (call.error_code) row.querySelector(".meta").classList.add("rule");
@@ -808,7 +822,9 @@ function restaurantRail(cards) {
       const teaser = el("div", "teaser");
       for (const d of r.dishes) {
         const line = el("span");
-        line.append(mark(d.veg_type), el("span", null, d.name), el("span", "p", rupees(d.price)));
+        const left = el("span", "who");
+        left.append(mark(d.veg_type), el("span", null, d.name));
+        line.append(left, el("span", "p", rupees(d.price)));
         teaser.appendChild(line);
       }
       card.appendChild(teaser);
