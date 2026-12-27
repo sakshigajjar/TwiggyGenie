@@ -57,7 +57,7 @@ async def run_intent(
 ) -> tuple[Transcript, dict]:
     """One intent, start to finish, against whatever `client` points at."""
     transcript = Transcript(intent_id=intent["id"])
-    usage = {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0}
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0, "paced_ms": 0}
 
     profile = dict(intent["profile"])
     body = {
@@ -81,6 +81,7 @@ async def run_intent(
         usage["prompt_tokens"] += meta.get("prompt_tokens", 0)
         usage["completion_tokens"] += meta.get("completion_tokens", 0)
         usage["latency_ms"] += meta.get("latency_ms", 0)
+        usage["paced_ms"] += meta.get("paced_ms", 0)
         if meta.get("error"):
             # An upstream failure is an error, never a quiet "the agent did
             # nothing". Recording it as a failure would make a rate limit
@@ -385,6 +386,12 @@ def _report(rows, model, target, elapsed, out_dir: Path) -> int:
     # Only rows with a real measurement. A carried row written before timings
     # were persisted has wall_ms 0, and including it halves the median.
     latencies = sorted(r["wall_ms"] for r in rows if r["wall_ms"] > 0)
+    # The same latencies with our own rate-limiter wait removed. Pacing is a
+    # policy of ours, not a property of the system, so the honest figure is
+    # the one measured net of it.
+    net = sorted(
+        max(0, r["wall_ms"] - r["usage"].get("paced_ms", 0)) for r in rows if r["wall_ms"] > 0
+    )
     tool_counts = [r["transcript"].tool_count() for r in rows]
     prompt_tokens = sum(r["usage"]["prompt_tokens"] for r in rows)
     completion_tokens = sum(r["usage"]["completion_tokens"] for r in rows)
@@ -405,6 +412,9 @@ def _report(rows, model, target, elapsed, out_dir: Path) -> int:
         "avg_tool_calls": round(statistics.mean(tool_counts), 2) if tool_counts else 0,
         "p50_latency_ms": pct(latencies, 0.50),
         "p95_latency_ms": pct(latencies, 0.95),
+        "p50_latency_ms_net_of_pacing": pct(net, 0.50),
+        "p95_latency_ms_net_of_pacing": pct(net, 0.95),
+        "paced_ms_total": sum(r["usage"].get("paced_ms", 0) for r in rows),
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_cost_usd": round(cost, 6),

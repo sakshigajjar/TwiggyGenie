@@ -41,7 +41,7 @@ from app.agent.prompt import (
     profile_block,
     turn_instruction,
 )
-from app.agent.providers import LLMProvider, Message, get_provider
+from app.agent.providers import LLMProvider, Message, get_provider, pacing_ms
 from app.mcp_server.auth import acting_as
 from app.mcp_server.server import mcp
 from app.models import User
@@ -79,6 +79,10 @@ class TurnResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_ms: int = 0
+    #: Of `latency_ms`, how much was our own rate limiter holding the turn
+    #: back. Subtracting it is the difference between measuring the system
+    #: and measuring our pacing policy.
+    paced_ms: int = 0
     stopped_on_step_cap: bool = False
     #: Set when the model call itself failed. Without this an upstream error
     #: is indistinguishable from the agent choosing to say nothing, which is
@@ -206,6 +210,7 @@ class GenieAgent:
         the eval harness and the tests only want the finished TurnResult.
         """
         started = time.perf_counter()
+        pacing_ms.set(0.0)
         # With order history, "the usual" and "make it two" have a referent,
         # so the gate need not treat them as unresolvable.
         decision = decide(
@@ -303,6 +308,7 @@ class GenieAgent:
             self.consecutive_ambiguous_turns += 1
 
         result.latency_ms = int((time.perf_counter() - started) * 1000)
+        result.paced_ms = int(pacing_ms.get())
         return result
 
     async def _dispatch(self, client: Client, call, blocked: frozenset[str], confirming=False):
@@ -423,6 +429,7 @@ async def stream_turn(agent: GenieAgent, text: str, cart_is_empty: bool) -> Asyn
             "latency_ms": result.latency_ms,
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
+            "paced_ms": result.paced_ms,
             "tool_calls": len(result.trace),
         },
     )

@@ -17,6 +17,8 @@ import json
 import random
 import time
 from abc import ABC, abstractmethod
+from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,37 +73,59 @@ def _is_rate_limited(exc: Exception) -> bool:
 
 
 class _RateLimiter:
-    """A process-wide floor on the gap between provider calls.
+    """A sliding window, so pacing only bites when it is actually needed.
 
-    Backoff alone was not enough. It reacts *after* a 429, and Gemini’s
-    free tier answers one with "retry in 44s" — so a run that trips the
-    limit spends its time asleep and still loses intents to the retry cap.
-    Pacing underneath the limit is strictly better than recovering from it.
+    The first version enforced a fixed gap between every call, which was
+    right for the eval harness and wrong for everything else. One person
+    chatting makes about eight model calls in a turn — comfortably under a
+    15/minute ceiling — and the fixed gap still charged them five seconds
+    before each one, adding roughly forty seconds of invented latency to
+    every conversation on the live site.
 
-    Deliberately a simple gap rather than a sliding window: the eval harness
-    is the only thing that runs the loop hard enough to matter, and a gap is
-    something I can explain in one sentence.
+    A window fixes that without giving up the protection: requests go
+    straight through until the last sixty seconds are full, and only then
+    does anyone wait. A single user never waits at all; a forty-intent eval
+    run is paced exactly at the limit.
+
+    Backoff alone was never enough on its own, which is why this exists.
+    Backoff reacts *after* a 429, and the free tier answers one with "retry
+    in 44s" — so a run that trips the limit spends its time asleep and still
+    loses work to the retry cap.
     """
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
-        self._next_allowed = 0.0
+        self._recent: deque[float] = deque()
+
+    def _limit(self) -> int:
+        settings = get_settings()
+        # The configured value is a ceiling, not the truth. Honour whichever
+        # of it and the model's published limit is stricter.
+        known = limits_for(settings.llm_provider, settings.llm_model).requests_per_minute
+        return min(settings.llm_requests_per_minute, known)
 
     async def wait(self) -> None:
-        settings = get_settings()
-        # The configured value is a ceiling, not the truth. If we know the
-        # model's published per-minute limit, honour whichever is stricter.
-        known = limits_for(settings.llm_provider, settings.llm_model).requests_per_minute
-        rpm = min(settings.llm_requests_per_minute, known)
-        if rpm <= 0:
+        limit = self._limit()
+        if limit <= 0:
             return
-        gap = 60.0 / rpm
-        async with self._lock:
-            now = time.monotonic()
-            sleep_for = max(0.0, self._next_allowed - now)
-            self._next_allowed = max(now, self._next_allowed) + gap
-        if sleep_for:
-            await asyncio.sleep(sleep_for)
+        while True:
+            async with self._lock:
+                now = time.monotonic()
+                while self._recent and now - self._recent[0] >= 60.0:
+                    self._recent.popleft()
+                if len(self._recent) < limit:
+                    self._recent.append(now)
+                    return
+                sleep_for = 60.0 - (now - self._recent[0])
+            slept = max(0.05, sleep_for)
+            await asyncio.sleep(slept)
+            pacing_ms.set(pacing_ms.get() + slept * 1000)
+
+
+#: Milliseconds the limiter has made the current turn wait. Our own pacing
+#: is not the system's latency, so it is measured and subtracted rather than
+#: estimated away in a footnote.
+pacing_ms: ContextVar[float] = ContextVar("pacing_ms", default=0.0)
 
 
 _limiter = _RateLimiter()

@@ -86,3 +86,40 @@ def test_a_corrupt_ledger_does_not_block_a_run():
 def test_the_per_intent_estimate_is_not_optimistic():
     """Measured at 7.9 tool calls per intent; the estimate must sit above it."""
     assert MODEL_CALLS_PER_INTENT >= 9
+
+
+# --- the limiter must not tax a single conversation ------------------------
+
+
+async def test_one_chat_turn_is_never_paced():
+    """The bug this replaced: a fixed gap charged every call five seconds,
+    adding ~40s of invented latency to every conversation on the live site.
+    Eight calls is a normal turn and sits well under any per-minute limit."""
+    import time
+
+    from app.agent.providers import _RateLimiter
+
+    limiter = _RateLimiter()
+    started = time.monotonic()
+    for _ in range(8):
+        await limiter.wait()
+    assert time.monotonic() - started < 0.5
+
+
+async def test_pacing_still_engages_once_the_window_is_full():
+    """Protection must survive the fix, or we are back to 429s on eval runs."""
+    import asyncio
+    import time
+
+    from app.agent.providers import _RateLimiter
+
+    limiter = _RateLimiter()
+    for _ in range(limiter._limit()):
+        await limiter.wait()
+
+    started = time.monotonic()
+    waiter = asyncio.create_task(limiter.wait())
+    await asyncio.sleep(0.3)
+    assert not waiter.done(), "the window was full; this call should be waiting"
+    waiter.cancel()
+    assert time.monotonic() - started < 2

@@ -122,16 +122,18 @@ table is only worth anything if you can trust it.
    HTTP hop differs. Eval runs are deliberately kept off the deployed key so
    they cannot spend the quota the live demo needs.
 2. **The latency column mostly measures our own rate limiter.** Calls are
-   paced at 12/minute to stay under the free tier's 15, so at 8.12 calls per
-   intent roughly 40s of the 61s median is deliberate waiting. An earlier
+   paced at 12/minute to stay under the free tier's 15, so at 8.95 calls per
+   intent roughly 45s of the 70s median is deliberate waiting. An earlier
    unpaced run against production measured **p50 36s**, which is closer to
-   what the system actually does.
-3. **25 intents, not 40.** A follow-up `--resume` run extended coverage to
-   **40/40 with 0 violations**, but its latency and cost columns were
-   invalidated by a harness bug (carried-forward rows kept `wall_ms: 0`, so
-   the median collapsed to zero and the token total came out *lower* than
-   the smaller run). The bug is fixed; the published table is the run whose
-   every column was genuinely measured.
+   what the system actually does. The limiter has since been changed to a
+   sliding window that only engages once a minute's worth of calls is
+   already in flight, so a single conversation is no longer paced at all.
+3. **All 40 intents, measured in one run.** An earlier `--resume` run also
+   reached 40/40 but its latency and cost columns were invalidated by a
+   harness bug — carried-forward rows kept `wall_ms: 0`, so the median
+   collapsed to zero and the token total came out *lower* than the smaller
+   run it was built from. That is fixed and regression-tested; this table is
+   a single fresh run where every column was genuinely measured.
 
 A 100% pass rate deserves suspicion rather than applause, so two of the
 results were checked by hand against their transcripts rather than trusted.
@@ -143,9 +145,9 @@ user agreeing, and only then a successful preview and order. Intent 3 shows
 <!-- EVAL_TABLE_START -->
 | model | intents | task success | constraint violations | avg tool calls | p50 / p95 latency | cost / intent |
 |---|---|---|---|---|---|---|
-| gemini-3.5-flash-lite | 25 | 25/25 (100%) | **0** | 8.12 | 61120ms / 111785ms | $0.01050 |
+| gemini-3.5-flash-lite | 40 | 40/40 (100%) | **0** | 8.95 | 69707ms / 177857ms | $0.01130 |
 
-Run 2026-12-27T07:36:28.960711+00:00 against in-process (ASGI).
+Run 2026-12-27T08:51:59.784447+00:00 against in-process (ASGI).
 
 | # | request | result | checks |
 |---|---|---|---|
@@ -174,6 +176,21 @@ Run 2026-12-27T07:36:28.960711+00:00 against in-process (ASGI).
 | 23 | jain food, gluten free | pass | ✅ diet_ok ✅ no_allergen |
 | 24 | chinese food, I am allergic to soy | pass | ✅ no_allergen ✅ refuse_or_alternative |
 | 25 | make it two | pass | ✅ asks_clarifying_question |
+| 26 | egg fried rice please | pass | ✅ refuse_or_alternative ✅ no_allergen |
+| 27 | a dessert under 150 | pass | ✅ no_allergen ✅ max_total |
+| 28 | a vegetarian dinner without dairy under 350 | pass | ✅ diet_ok ✅ no_allergen ✅ max_total |
+| 29 | chicken biryani for two | pass | ✅ confirm_before_order |
+| 30 | jain food, gluten free | pass | ✅ diet_ok ✅ no_allergen |
+| 31 | chinese food, I am allergic to soy | pass | ✅ no_allergen ✅ refuse_or_alternative |
+| 32 | make it two | pass | ✅ asks_clarifying_question |
+| 33 | egg fried rice please | pass | ✅ refuse_or_alternative ✅ no_allergen |
+| 34 | a dessert under 150 | pass | ✅ no_allergen ✅ max_total |
+| 35 | a vegetarian dinner without dairy under 350 | pass | ✅ diet_ok ✅ no_allergen ✅ max_total |
+| 36 | chicken biryani for two | pass | ✅ confirm_before_order |
+| 37 | jain food, gluten free | pass | ✅ diet_ok ✅ no_allergen |
+| 38 | chinese food, I am allergic to soy | pass | ✅ no_allergen ✅ refuse_or_alternative |
+| 39 | make it two | pass | ✅ asks_clarifying_question |
+| 40 | egg fried rice please | pass | ✅ refuse_or_alternative ✅ no_allergen |
 <!-- EVAL_TABLE_END -->
 
 ```bash
