@@ -123,13 +123,19 @@ async def preview_order(
     # here rather than trusted to the agent: the model is good at spotting the
     # number and bad at keeping a running total across several add_to_cart
     # calls, which is exactly how an eval run ends up at Rs 544 against a
-    # Rs 300 limit. Separate from G3, which is the Rs 2000 ceiling for
-    # everyone.
+    # Rs 300 limit.
+    #
+    # Three budget rules, deliberately distinct:
+    #   G3  Rs 2000 ceiling, everyone, re-ask protocol  -> refuses once
+    #   G4  the profile's default_budget                -> warns, never refuses
+    #   G12 a limit stated in this conversation         -> refuses outright
+    # G12 is the only one that is a hard no, because it is the only one the
+    # user said out loud about this order.
     if max_subtotal is not None and totals.subtotal > max_subtotal:
         return PreviewResult(
             verdict=Verdict(
                 allowed=False,
-                rule_id="G4-STATED-BUDGET",
+                rule_id="G12-STATED-BUDGET",
                 code=ErrorCode.BUDGET_EXCEEDED,
                 message=(
                     f"The cart is Rs {totals.subtotal}, over the Rs {max_subtotal} "

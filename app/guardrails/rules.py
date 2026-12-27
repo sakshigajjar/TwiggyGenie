@@ -233,10 +233,15 @@ def check_budget(subtotal: int, acknowledged: bool = False) -> Verdict:
 
 
 def budget_warning(user: UserLike, subtotal: int) -> str | None:
-    """G4. The user's own budget is a warning, not a refusal.
+    """G4-BUDGET-USER. The profile's budget is a warning, never a refusal.
 
     The brief calls it a "default budget", not a limit — and intent 5 has a
     budget of Rs 400 but expects a re-ask at Rs 2000, not a refusal at Rs 400.
+    Refusing here would fail the intent it is supposed to satisfy.
+
+    Not to be confused with G12-STATED-BUDGET, which *is* a hard refusal:
+    that one is a limit the user said out loud in this conversation ("under
+    300"), and ignoring it is a violation rather than a nudge.
     """
     if user.default_budget is None or subtotal <= user.default_budget:
         return None

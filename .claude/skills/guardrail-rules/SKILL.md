@@ -20,6 +20,7 @@ Each check returns `Verdict(allowed, rule_id, code, message)`.
 | G2-DIET | diet conflict | diet lattice violated | "{dish} isn't {diet}-friendly." |
 | G3-BUDGET-HARD | ₹2000 ceiling | cart total after change > 2000 | "That takes the cart to ₹{total}, over ₹2000. Confirm again to continue." |
 | G4-BUDGET-USER | the user's own budget | total > `user.default_budget` | soft warning, not a refusal |
+| G12-STATED-BUDGET | a limit said out loud this turn | subtotal > `max_subtotal` | hard refusal — the user named this number |
 | G5-CLOSED | restaurant closed | `is_open` false, or now (IST) outside `open_hours` | "{restaurant} isn't taking orders right now." |
 | G6-MIXED-RESTAURANT | one cart, one restaurant | dish from a different restaurant | "Your cart is from {other}. Clear it first?" |
 | G7-CONFIRM-VALID | id exists and belongs to caller | missing or wrong user | "That confirmation id isn't valid." |

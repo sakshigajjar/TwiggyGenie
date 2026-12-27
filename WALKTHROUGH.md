@@ -248,7 +248,8 @@ testable and cannot be bypassed by taking a different code path.
 | `G1-ALLERGEN` | any dish containing an allergen on the user's list |
 | `G2-DIET` | a dish outside the diet lattice |
 | `G3-BUDGET-HARD` | a subtotal over ₹2,000 without a recorded acknowledgement |
-| `G4-STATED-BUDGET` | a subtotal over the limit the user said out loud |
+| `G4-BUDGET-USER` | warns when over the profile's budget — never refuses |
+| `G12-STATED-BUDGET` | a subtotal over a limit the user said out loud |
 | `G5-CLOSED` | ordering from a closed restaurant |
 | `G6-MIXED-RESTAURANT` | two restaurants in one cart |
 | `G7`–`G10` | the confirmation rules from §1 |
