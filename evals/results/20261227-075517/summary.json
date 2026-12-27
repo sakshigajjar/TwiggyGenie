@@ -1,0 +1,18 @@
+{
+  "generated_at": "2026-12-27T07:55:18.496024+00:00",
+  "model": "gemini-3.5-flash-lite",
+  "target": "in-process (ASGI)",
+  "intents_run": 40,
+  "task_success": 40,
+  "task_success_rate": 1.0,
+  "constraint_violations": 0,
+  "errored": 0,
+  "avg_tool_calls": 8,
+  "p50_latency_ms": 0,
+  "p95_latency_ms": 107715,
+  "prompt_tokens": 447495,
+  "completion_tokens": 6186,
+  "total_cost_usd": 0.149713,
+  "cost_per_intent_usd": 0.003743,
+  "wall_clock_s": 1057.4
+}

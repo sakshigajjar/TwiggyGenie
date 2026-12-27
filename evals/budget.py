@@ -17,6 +17,7 @@ in-process pacer.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -52,8 +53,23 @@ def _today() -> str:
     return datetime.now(PACIFIC).strftime("%Y-%m-%d")
 
 
+def _fingerprint() -> str:
+    """Eight hex characters identifying the active API key, never the key.
+
+    Quota is per credential, so the tally has to be too. Keyed by model
+    alone, swapping in a fresh key inherited the old key's spend and the
+    guard refused a run the new key could easily afford — which is the
+    mirror image of the bug it was written to prevent.
+    """
+    from app.config import get_settings
+
+    settings = get_settings()
+    secret = settings.gemini_api_key or settings.groq_api_key or ""
+    return hashlib.sha256(secret.encode()).hexdigest()[:8] if secret else "nokey"
+
+
 def _key(provider: str, model: str) -> str:
-    return f"{_today()}|{provider}|{model}"
+    return f"{_today()}|{provider}|{model}|{_fingerprint()}"
 
 
 def _read() -> dict[str, int]:

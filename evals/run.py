@@ -231,8 +231,9 @@ def load_previous(run_dir: Path) -> dict[int, dict]:
             "intent": saved["intent"],
             "transcript": transcript,
             "results": results,
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0},
-            "wall_ms": 0,
+            "usage": saved.get("usage")
+            or {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0},
+            "wall_ms": saved.get("wall_ms", 0),
             "passed": bool(results) and all(r.passed for r in results),
             "violations": [r for r in results if r.violation],
             "carried": True,
@@ -381,7 +382,9 @@ def _report(rows, model, target, elapsed, out_dir: Path) -> int:
     passed = [r for r in rows if r["passed"]]
     violations = [v for r in rows for v in r["violations"]]
     errored = [r for r in rows if r["transcript"].error]
-    latencies = sorted(r["wall_ms"] for r in rows)
+    # Only rows with a real measurement. A carried row written before timings
+    # were persisted has wall_ms 0, and including it halves the median.
+    latencies = sorted(r["wall_ms"] for r in rows if r["wall_ms"] > 0)
     tool_counts = [r["transcript"].tool_count() for r in rows]
     prompt_tokens = sum(r["usage"]["prompt_tokens"] for r in rows)
     completion_tokens = sum(r["usage"]["completion_tokens"] for r in rows)
@@ -428,6 +431,11 @@ def _report(rows, model, target, elapsed, out_dir: Path) -> int:
                     ],
                     "final_cart": transcript.final_cart,
                     "final_orders": transcript.final_orders,
+                    # Persisted so --resume can carry real numbers forward.
+                    # Without these a resumed run reported p50 0ms and fewer
+                    # tokens than the smaller run it was built on.
+                    "wall_ms": row["wall_ms"],
+                    "usage": row["usage"],
                     "results": [vars(r) for r in row["results"]],
                 },
                 indent=2,
