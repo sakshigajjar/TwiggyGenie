@@ -215,3 +215,68 @@ async def test_the_guest_menu_only_shows_dishes_the_host_can_eat(client, menu):
     assert response.status_code == 200, response.text
     ids = {d["id"] for d in response.json()["dishes"]}
     assert ids == {"D0001"}  # D0002 has peanut, D0003 is non-veg
+
+
+# --- a link that never expires is a credential that never expires ----------
+
+
+async def _age_share(session, code: str, hours: float) -> None:
+    """Backdate a share, so expiry can be tested without waiting a day."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import CartShare
+
+    share = await session.get(CartShare, code)
+    share.created_at = datetime.now(UTC) - timedelta(hours=hours)
+    await session.commit()
+
+
+async def test_a_fresh_link_is_inside_the_window(client, session, menu):
+    host = await _token(client)
+    code = await _share(client, host)
+    await _age_share(session, code, 23)
+    assert (await client.get(f"/api/group/{code}")).status_code == 200
+
+
+async def test_an_old_link_stops_working(client, session, menu):
+    """The code *is* the credential — holding it is the permission — so it
+    must not outlive the meal it was shared for."""
+    host = await _token(client)
+    code = await _share(client, host)
+    await _age_share(session, code, 25)
+
+    response = await client.get(f"/api/group/{code}")
+    assert response.status_code == 410
+    assert "expired" in response.json()["detail"]
+
+
+async def test_an_expired_link_cannot_be_added_to(client, session, menu):
+    host = await _token(client)
+    code = await _share(client, host)
+    await _age_share(session, code, 25)
+
+    add = await client.post(f"/api/group/{code}/items", json={"dish_id": "D0001"})
+    assert add.status_code == 410
+
+
+async def test_expired_is_distinguished_from_already_placed(client, session, menu):
+    """Different advice: one means ask for a new link, the other means the
+    food is already on its way. Collapsing them into one message would make
+    the product lie about what happened."""
+    host = await _token(client)
+    code = await _share(client, host)
+    await client.post(f"/api/group/{code}/close", headers=_auth(host))
+    closed = await client.get(f"/api/group/{code}")
+    assert closed.status_code == 409 and "already been placed" in closed.json()["detail"]
+
+
+async def test_re_sharing_after_expiry_mints_a_new_code(client, session, menu):
+    """Otherwise Share would hand back a code that no longer opens."""
+    host = await _token(client)
+    first = await _share(client, host)
+    await _age_share(session, first, 25)
+
+    second = await _share(client, host)
+    assert second != first
+    assert (await client.get(f"/api/group/{second}")).status_code == 200
+    assert (await client.get(f"/api/group/{first}")).status_code == 410

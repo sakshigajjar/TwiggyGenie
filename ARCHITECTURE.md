@@ -562,6 +562,14 @@ Guests get two verbs — view and add. Preview, place and cancel stay behind
 the host's bearer token. `place_order` closes any open share, because a link
 pasted into a group chat outlives the meal.
 
+**A link expires after 24 hours** (`cart_share_ttl_hours`). The code *is*
+the credential — holding it is the permission — so it must not outlive the
+meal it was shared for. The three ways a link can be unusable return
+different statuses on purpose: `404` never existed, `409` the order was
+already placed, `410` aged out. Only the last two mean "ask for a fresh
+one", and collapsing them would make the product lie about what happened.
+Re-sharing after expiry mints a new code rather than handing back a dead one.
+
 `GET /api/group/{code}/menu` is `safe_only`. That is courtesy, not the
 guarantee: it keeps the common path refusal-free and avoids leaking which
 allergen the host has. The guarantee is still the refusal inside
@@ -615,7 +623,8 @@ there.
 
 ## 12. Known limitations
 
-- Expired `order_confirmations` rows accumulate; no cleanup job before 27 Dec.
+- Expired `order_confirmations` and `cart_shares` rows accumulate; both are
+  refused once stale, but no job deletes them.
 - `open_hours` is metadata and never gates ordering (D4) — deliberate, so a
   hidden test cannot fail because of the hour it ran at.
 - The ETA model has no traffic, no batching, and no rider assignment.

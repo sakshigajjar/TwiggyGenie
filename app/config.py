@@ -91,6 +91,12 @@ class Settings(BaseSettings):
     #: for the clock skew between us and their counter.
     llm_requests_per_minute: int = 12
 
+    #: How long a group link stays usable. The code *is* the credential —
+    #: holding it is the permission — so it must not live forever. A day is
+    #: long enough for "lunch tomorrow" and short enough that a link
+    #: forwarded out of a group chat stops working before it is forgotten.
+    cart_share_ttl_hours: int = 24
+
     weather_enabled: bool = True
     #: Short on purpose. The suggestion is a nicety; a slow forecast must
     #: never be the reason an order takes an extra two seconds.

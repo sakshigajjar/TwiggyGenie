@@ -17,7 +17,7 @@ preview, no place, no cancel.
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from app.api.auth import require_user
 from app.api.deps import SessionDep
+from app.config import get_settings
 from app.mcp_server.views import cart_view, dish_view, restaurant_view
 from app.models import Cart, CartShare, Restaurant, User
 from app.schemas.rest import AddItemRequest, CartResponse, MenuResponse
@@ -42,8 +43,26 @@ class ShareResponse(BaseModel):
     host: str = Field(description="Whose diet and allergens govern the cart")
 
 
+def _share_cutoff() -> datetime:
+    """The moment before which a share is too old to use."""
+    return datetime.now(UTC) - timedelta(hours=get_settings().cart_share_ttl_hours)
+
+
+def _expired(share: CartShare) -> bool:
+    created = share.created_at
+    if created.tzinfo is None:  # SQLite hands back naive datetimes
+        created = created.replace(tzinfo=UTC)
+    return created < _share_cutoff()
+
+
 async def _open_share(session, code: str) -> tuple[CartShare, Cart, User]:
-    """Resolve a code to a live share, or refuse with a readable reason."""
+    """Resolve a code to a live share, or refuse with a readable reason.
+
+    Three ways to be unusable, and they are told apart on purpose: a link
+    that never existed, one whose order was already placed, and one that has
+    simply aged out. "Ask for a fresh one" is only the right advice for the
+    last two.
+    """
     share = await session.get(CartShare, code)
     if share is None:
         raise HTTPException(status_code=404, detail="That group link isn't valid.")
@@ -51,6 +70,14 @@ async def _open_share(session, code: str) -> tuple[CartShare, Cart, User]:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="That group order has already been placed.",
+        )
+    if _expired(share):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail=(
+                f"That group link expired after "
+                f"{get_settings().cart_share_ttl_hours} hours. Ask the host for a new one."
+            ),
         )
 
     cart = await session.get(Cart, share.cart_id)
@@ -69,8 +96,16 @@ async def create_share(
     host = await require_user(session, authorization)
     cart = await cart_service.get_or_create_cart(session, host)
 
+    # An expired share is not reusable, so it must not be found here either —
+    # otherwise re-sharing would hand back a code that no longer opens.
     existing = await session.scalar(
-        select(CartShare).where(CartShare.cart_id == cart.id, CartShare.closed_at.is_(None))
+        select(CartShare)
+        .where(
+            CartShare.cart_id == cart.id,
+            CartShare.closed_at.is_(None),
+            CartShare.created_at > _share_cutoff(),
+        )
+        .order_by(CartShare.created_at.desc())
     )
     if existing is None:
         existing = CartShare(code=secrets.token_urlsafe(16)[:22], cart_id=cart.id)

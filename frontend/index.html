@@ -1097,16 +1097,28 @@ async function startGuest(code) {
   panel.className = "guest";
   log.appendChild(panel);
 
+  let whyClosed = "";
   const refresh = async () => {
     const res = await fetch(`/api/group/${code}`);
-    if (res.ok) renderCart((await res.json()).cart);
-    return res.ok;
+    if (res.ok) {
+      renderCart((await res.json()).cart);
+      return true;
+    }
+    // 410 means it aged out, 409 means the order went in, 404 means it was
+    // never real. Telling a guest the right one saves them asking.
+    const body = await res.json().catch(() => ({}));
+    whyClosed = typeof body.detail === "string" ? body.detail : "";
+    return false;
   };
 
   if (!(await refresh())) {
     chips("group order", "link closed");
-    panel.innerHTML = `<p class="lede">That group link isn't open any more. Ask whoever
-      sent it for a fresh one — a link closes as soon as the order is placed.</p>`;
+    panel.appendChild(
+      el("p", "lede", whyClosed || "That group link isn't open any more."),
+    );
+    panel.appendChild(
+      el("p", "lede", "Ask whoever sent it for a fresh one."),
+    );
     return;
   }
 
