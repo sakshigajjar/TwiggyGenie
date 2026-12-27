@@ -337,9 +337,23 @@ The short version:
 
 ## Known limitations
 
-- **G2 preference memory** is not built.
-- **G3** has the event stream but no push into the chat UI.
-- Expired `order_confirmations` rows accumulate; no cleanup job.
+- **G3** has the event stream and the lazy materialiser, but the UI polls
+  rather than being pushed to.
+- Expired `order_confirmations` and `cart_shares` rows accumulate. Both are
+  refused once stale, but no job deletes them.
+- **The eval table is `--local` transport** (in-process over ASGI). Same
+  agent, tools, guardrails and database; only the HTTP hop differs. Eval
+  runs are kept off the deployed key so they cannot spend the quota the live
+  demo needs.
+- **The rate limiter is per-process.** Each serverless instance has its own,
+  so it paces rather than coordinating. It is not a distributed limiter.
+- **No test makes a real provider call.** Every test drives a scripted fake,
+  which is how a refactor once left the deployed agent broken with a green
+  suite. `tests/test_provider_contract.py` now asserts the real provider
+  classes satisfy the interface, but the network path is still only covered
+  by running it.
+- A single LLM provider is a single point of failure for the agent. The MCP
+  server, REST API and guardrails call no model and are unaffected.
 - `open_hours` is metadata and never gates ordering (D4) — deliberate, so a
   hidden test cannot fail because of the hour it ran at.
 - Intent 6 names "Spice House 7", which does not exist. The dataset's numeric
@@ -356,8 +370,8 @@ Built with Claude Code as a pair. What that meant in practice:
 | area | what the assistant produced | what I changed or rejected |
 |---|---|---|
 | Dataset recon | `scripts/explore_dataset.py`, the injection scan | Kept; it is the source for every number in the docs |
-| Decisions | Options with trade-offs for each of 17 choices | I picked all 17. Rejected paise-based money, Supabase, a scheduler-driven simulator, and counting the delivery fee toward budget limits |
-| Schema | Nine ORM tables | Dropped the `status` column from `orders` — it would need a worker |
-| Guardrails | G1–G11 and the adversarial matrix | Added the stated-budget rule after the first eval run found a violation |
+| Decisions | Options with trade-offs for each of 20 choices | I picked all 20. Rejected paise-based money, Supabase, a scheduler-driven simulator, and counting the delivery fee toward budget limits |
+| Schema | Twelve ORM tables | Dropped the `status` column from `orders` — it would need a worker |
+| Guardrails | G1–G11 and the adversarial matrix | Added G12 (a budget the user states out loud) after an eval run ordered Rs 544 against "under 300", and the `budget_acknowledgements` table after a run set the acknowledge flag on its own first call |
 | Agent | Tool loop, provider seam, ask-vs-act gate | Chose the hybrid gate over prompt-only; added the two-strike escalation |
-| Debugging | — | The Gemini JSON Schema subset, the `thought_signature` echo, and a 300-second cart deadlock were all found by running the thing, not by reading it |
+| Debugging | — | The Gemini JSON Schema subset, the `thought_signature` echo and a 300-second cart deadlock were all found by running the thing, not reading it. So were four CSS bugs — found by screenshotting a real browser, with every unit test green throughout |
