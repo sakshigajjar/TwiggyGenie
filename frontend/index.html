@@ -553,6 +553,14 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
 .suggestion:hover:not(:disabled) { color: var(--marigold); border-color: var(--marigold); }
 .suggestion:disabled { opacity: 0.4; cursor: default; }
 
+/* The composer belongs to the conversation, not to the window. The rail
+   takes a fixed 300px on the right, so the dock reserves that width and
+   then centres the same 760px column the log uses — otherwise the input
+   stretched the full page and sat under the cart. */
+.dock { padding-right: 300px; }
+.dock > * { max-width: 800px; margin-inline: auto; }
+@media (max-width: 860px) { .dock { padding-right: 0; } }
+
 .composer { display: flex; gap: 8px; padding: 12px 20px 16px; }
 .composer input {
   flex: 1; font: inherit; color: var(--ink); background: var(--surface);
@@ -719,6 +727,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   </aside>
 </main>
 
+<div class="dock">
 <p class="moment" id="moment"></p>
 <div class="suggestions" id="suggestions"></div>
 <form class="composer" id="composer" autocomplete="off">
@@ -733,6 +742,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 300px; min-h
   </button>
   <button id="send" disabled>Send</button>
 </form>
+</div>
 
 <script type="module">
 const LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
