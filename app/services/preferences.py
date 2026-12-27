@@ -1,14 +1,17 @@
 """G2 — what this user usually orders.
 
 "Your usual from Meghana's?" only works if the suggestion is grounded in
-something real, so this reads delivered orders rather than guessing. One
+something real, so this reads the order history rather than guessing. One
 query, no model involved: the agent is told what the history says and
 decides whether to mention it.
 
 Two deliberate limits:
 
-* **Delivered only.** A cancelled order is not a preference, and an order
-  still in the kitchen is not yet evidence of anything.
+* **Cancelled orders do not count.** Someone who ordered and cancelled did
+  not express a preference. An order still in the kitchen *does* count: it
+  is a real referent for "the usual", and status is derived from elapsed
+  time rather than stored, so filtering on it would mean reading every row
+  in Python to save nothing.
 * **The suggestion is never a shortcut.** Re-ordering a usual goes through
   `add_to_cart` like anything else, so it still passes the allergen and diet
   checks. A profile can change between orders — someone develops an allergy —
@@ -24,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails import diet_allows, effective_allergens
 from app.models import Dish, Order, OrderItem, Restaurant, User
-from app.schemas.enums import OrderStatus
 
 #: How many past favourites to surface. More than three stops being a
 #: suggestion and becomes a menu.
@@ -99,20 +101,6 @@ async def usual_orders(session: AsyncSession, user: User) -> list[Usual]:
             )
         )
     return usuals
-
-
-async def has_delivered_orders(session: AsyncSession, user: User) -> bool:
-    """Whether "the usual" refers to anything. Drives the ask-vs-act gate:
-    with history, "make it two" has a referent and need not be questioned."""
-    from datetime import UTC, datetime
-
-    from app.services.lifecycle import status_at
-
-    orders = await session.scalars(
-        select(Order).where(Order.user_id == user.id, Order.cancelled_at.is_(None)).limit(5)
-    )
-    now = datetime.now(UTC)
-    return any(status_at(o, now) == OrderStatus.DELIVERED for o in orders)
 
 
 def usuals_block(usuals: list[Usual]) -> str | None:
