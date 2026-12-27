@@ -121,13 +121,16 @@ table is only worth anything if you can trust it.
    Same agent, same tools, same guardrails, same Neon database — only the
    HTTP hop differs. Eval runs are deliberately kept off the deployed key so
    they cannot spend the quota the live demo needs.
-2. **The latency column mostly measures our own rate limiter.** Calls are
-   paced at 12/minute to stay under the free tier's 15, so at 8.95 calls per
-   intent roughly 45s of the 70s median is deliberate waiting. An earlier
-   unpaced run against production measured **p50 36s**, which is closer to
-   what the system actually does. The limiter has since been changed to a
-   sliding window that only engages once a minute's worth of calls is
-   already in flight, so a single conversation is no longer paced at all.
+2. **The latency is real, and it is the agent, not our pacing.** I first
+   assumed the 70s median was mostly our own rate limiter and said so here.
+   That was wrong, and measuring it said so: one intent run with pacing
+   instrumented came back at **68.9s with 0ms of pacing** and 8 tool calls.
+   The time is nine sequential model calls at roughly seven seconds each.
+   The old limiter set the next slot to `max(now, next_allowed) + gap`, so
+   when a call already took longer than the gap it never slept at all —
+   harmless here, and it would only have bitten on fast calls. `paced_ms`
+   is now measured per turn and the summary reports latency both gross and
+   net of it, so this is no longer a matter of opinion.
 3. **All 40 intents, measured in one run.** An earlier `--resume` run also
    reached 40/40 but its latency and cost columns were invalidated by a
    harness bug — carried-forward rows kept `wall_ms: 0`, so the median

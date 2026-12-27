@@ -190,15 +190,23 @@ def _cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
     return prompt_tokens / 1e6 * price_in + completion_tokens / 1e6 * price_out
 
 
-#: Free tiers answer differently but all of them say one of these. Once a
-#: quota is gone, every remaining intent would error identically and the run
-#: would report "0/40 errored" — which looks like the agent is broken rather
-#: than the key being out of requests.
-_QUOTA_MARKERS = ("RESOURCE_EXHAUSTED", "rate_limit_exceeded", "429", "quota")
+#: A daily exhaustion is terminal: every remaining intent would fail the
+#: same way, so the run should stop and keep what it measured. A per-minute
+#: limit is not — backoff recovers from it in under a minute. Treating the
+#: two alike aborted a ten-intent run after one intent on a key that was
+#: still perfectly usable.
+_DAILY_MARKERS = ("per day", "requests per day", "rpd", "generaterequestsperday")
+_TRANSIENT_MARKERS = ("per minute", "requests per minute", "rpm", "tokens per minute")
 
 
 def is_quota_error(text: str | None) -> bool:
-    return bool(text) and any(m.lower() in text.lower() for m in _QUOTA_MARKERS)
+    """True only when the provider is out for the day."""
+    if not text:
+        return False
+    low = text.lower()
+    if any(m in low for m in _TRANSIENT_MARKERS) and not any(m in low for m in _DAILY_MARKERS):
+        return False
+    return any(m in low for m in _DAILY_MARKERS)
 
 
 def load_previous(run_dir: Path) -> dict[int, dict]:

@@ -123,3 +123,32 @@ async def test_pacing_still_engages_once_the_window_is_full():
     assert not waiter.done(), "the window was full; this call should be waiting"
     waiter.cancel()
     assert time.monotonic() - started < 2
+
+
+# --- a per-minute limit is not the end of the day --------------------------
+
+
+def test_a_daily_exhaustion_stops_the_run():
+    from evals.run import is_quota_error
+
+    assert is_quota_error(
+        "429 RESOURCE_EXHAUSTED ... Quota exceeded for metric: "
+        "generate_content_free_tier_requests, limit: 500 ... per day limit exceeded"
+    )
+
+
+def test_a_per_minute_limit_does_not():
+    """This aborted a ten-intent run after one intent, on a key that was
+    still fine a second later. Backoff recovers from these."""
+    from evals.run import is_quota_error
+
+    assert not is_quota_error(
+        "429 RESOURCE_EXHAUSTED ... limit: 15 ... Generate content requests per "
+        "minute limit exceeded ... Please retry in 44.4s"
+    )
+
+
+def test_groqs_daily_wording_is_recognised_too():
+    from evals.run import is_quota_error
+
+    assert is_quota_error("rate_limit_exceeded ... on requests per day (RPD): Limit 100, Used 100")

@@ -1,0 +1,21 @@
+{
+  "generated_at": "2026-12-27T08:58:16.550928+00:00",
+  "model": "gemini-3.5-flash-lite",
+  "target": "in-process (ASGI)",
+  "intents_run": 1,
+  "task_success": 1,
+  "task_success_rate": 1.0,
+  "constraint_violations": 0,
+  "errored": 0,
+  "avg_tool_calls": 8,
+  "p50_latency_ms": 68860,
+  "p95_latency_ms": 68860,
+  "p50_latency_ms_net_of_pacing": 68860,
+  "p95_latency_ms_net_of_pacing": 68860,
+  "paced_ms_total": 0,
+  "prompt_tokens": 28603,
+  "completion_tokens": 475,
+  "total_cost_usd": 0.009768,
+  "cost_per_intent_usd": 0.009768,
+  "wall_clock_s": 151.4
+}
