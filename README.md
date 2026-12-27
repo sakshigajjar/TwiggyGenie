@@ -363,15 +363,39 @@ The short version:
 
 ---
 
-## AI usage
+## AI usage log
 
-Built with Claude Code as a pair. What that meant in practice:
+Built with **Claude Code** (Claude Opus) as a pair, across six days. The
+table below is reconstructed from the git history rather than kept in a
+separate file — the 66 commits were written as the work happened, so they
+are the contemporaneous record, and each row links to what landed that day.
 
-| area | what the assistant produced | what I changed or rejected |
-|---|---|---|
-| Dataset recon | `scripts/explore_dataset.py`, the injection scan | Kept; it is the source for every number in the docs |
-| Decisions | Options with trade-offs for each of 20 choices | I picked all 20. Rejected paise-based money, Supabase, a scheduler-driven simulator, and counting the delivery fee toward budget limits |
-| Schema | Twelve ORM tables | Dropped the `status` column from `orders` — it would need a worker |
-| Guardrails | G1–G11 and the adversarial matrix | Added G12 (a budget the user states out loud) after an eval run ordered Rs 544 against "under 300", and the `budget_acknowledgements` table after a run set the acknowledge flag on its own first call |
-| Agent | Tool loop, provider seam, ask-vs-act gate | Chose the hybrid gate over prompt-only; added the two-strike escalation |
-| Debugging | — | The Gemini JSON Schema subset, the `thought_signature` echo and a 300-second cart deadlock were all found by running the thing, not reading it. So were four CSS bugs — found by screenshotting a real browser, with every unit test green throughout |
+The right-hand column is the one worth reading. An assistant that is never
+overruled is being used as a code generator, not a pair.
+
+| date | tool | task | what it produced | what I changed or rejected |
+|---|---|---|---|---|
+| 22 Dec | Claude Code | Project setup, dataset recon | `uv` toolchain, `explore_dataset.py`, `CLAUDE.md`, 5 skills, 5 subagents, D1–D4 | Rejected a naive `grep` secret scanner for a value-based one — the first version flagged `access_token = get_access_token()` as a leak |
+| 22 Dec | Claude Code | Shared vocabulary | `app/schemas/enums.py` | Insisted every surface import these rather than redeclare shapes; a duplicated shape is treated as a bug |
+| 23 Dec | Claude Code | Data model | 9 ORM tables, lazy async engine, schema tests | **Dropped the `status` column from `orders`** — it would need a worker, and there is no scheduler on this stack. Chose JSON over Postgres ARRAY so tests run on SQLite |
+| 23–24 Dec | Claude Code | Decisions with trade-offs | D5–D17 in `DECISIONS.md` | Picked every one myself. Rejected Supabase (pauses after 7 days), paise-based money, a scheduler-driven simulator, and counting the delivery fee toward budget limits |
+| 25 Dec | Claude Code | Lifecycle + seed + eval token | Lazy materialisation, Alembic migration, idempotent seed, `POST /api/eval/token` | Required the seed check to verify the 8 prompt injections are **still present** — a seed that cleaned them would make the guardrail tests pass for the wrong reason |
+| 25 Dec | Claude Code | `ARCHITECTURE.md` | Diagrams, data model, trade-offs | Corrected D3 to whole-rupee subtotals to match the ORM |
+| 26 Dec | Claude Code | Guardrails, MCP server, agent | G1–G11, 9 typed tools at `/mcp`, ask-vs-act gate, tool loop, SSE | Chose the hybrid gate over prompt-only, and added the two-strike escalation so it stops asking rather than looping |
+| 26 Dec | Claude Code | Deployment | Vercel region pinned to `sin1` | Found by measuring: the function defaulted to `iad1` while Neon is in Singapore. Warm latency **3.3s → 0.4s** |
+| 26 Dec | Claude Code | Eval harness | `evals/run.py`, deterministic checkers | Required checkers to assert against database state and the tool log, never an LLM judge |
+| 26 Dec | **eval run** | Found a real violation | — | An order of **Rs 544 against "under 300"** → added **G12**, a budget the user states out loud, enforced in code because the model would not reliably pass it |
+| 26 Dec | **eval run** | Found a second violation | — | A run set `acknowledge_budget=true` on its own first call and ordered **Rs 2,860** → added `budget_acknowledgements`, so an acknowledgement must match a refusal the server recorded |
+| 26 Dec | Claude Code | Bonuses | Hinglish, preference memory, voice, group orders | For group orders I rejected per-guest tokens: the **host's profile governs every addition**, because the food arrives at the host's address |
+| 26 Dec | **live testing** | Found the Chilli Paneer bug | — | Previewed 1 at Rs 272, said yes, got **2 for Rs 544**. Fixed in the agent layer, not the server — `add → preview → add → preview → place` is a legitimate MCP sequence and the server never saw the human |
+| 27 Dec | Claude Code | Streaming, accounts, share expiry | Token streaming, sign up / log in / profile editing, 24-hour group links | Discovered the SSE trace **never actually streamed** — it awaited the whole turn then replayed it. The docstring claimed otherwise |
+| 27 Dec | **production outage** | Tests green, product dead | `tests/test_provider_contract.py` | A refactor left `stream_complete` calling a helper that did not exist. All 424 tests passed, because every test drives a scripted fake provider |
+| 27 Dec | **browser testing** | Four CSS bugs | Playwright screenshots | `.mic`, `.ticket` and `.gate` each had a class beating the `hidden` attribute or a media query; one locked a short window out of the app entirely. Every unit test stayed green through all of them |
+| 27 Dec | Claude Code | Eval honesty machinery | `app/agent/limits.py`, `evals/budget.py`, `insert_eval_table.py` | Written after four runs emptied a day's quota between them. The harness **cannot write the README** — otherwise "re-run until it looks good" is one line away |
+
+**What I would tell another team.** The assistant was strongest at the
+things I could check — schema, typed tools, deterministic rules — and
+weakest exactly where I could not. Three of the defects above were found by
+*running* the system and one by *looking* at it; none by reading code or
+passing tests. The habit that mattered was reading the output before
+believing the claim.
