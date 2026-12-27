@@ -1244,6 +1244,10 @@ async function send(text) {
   bubble.className = "bubble user";
   bubble.textContent = text;
   turn.appendChild(bubble);
+  // Scroll now, not when the reply lands. Otherwise the view only catches
+  // up once the answer is already complete, and the streaming happens
+  // off-screen where nobody sees it.
+  log.scrollTop = log.scrollHeight;
 
   input.value = "";
   setBusy(true);
@@ -1252,7 +1256,7 @@ async function send(text) {
 
   let docket = null;
   let liveBubble = null;   // the bubble being filled by delta events
-  let streamed = "";
+  let typer = null;        // paces rendering of the chunks as they arrive
   let answered = false;
 
   try {
@@ -1285,12 +1289,16 @@ async function send(text) {
               // first chunk and re-rendered from the accumulated string, so
               // markdown that spans chunks ("**Sweet" + " Corner**") still
               // resolves — rendering each chunk alone would never close it.
-              streamed += data.text;
-              if (!liveBubble) liveBubble = add("bubble genie");
-              const stick = atBottom();
-              liveBubble.replaceChildren();
-              renderMarkdown(liveBubble, streamed);
-              follow(stick);
+              if (!liveBubble) {
+                liveBubble = add("bubble genie");
+                typer = makeTyper((text) => {
+                  const stick = atBottom();
+                  liveBubble.replaceChildren();
+                  renderMarkdown(liveBubble, text);
+                  follow(stick);
+                });
+              }
+              typer.push(data.text);
             } else if (event === "tool") {
               docket ??= openDocket();
               renderCall(docket, data);
@@ -1310,10 +1318,7 @@ async function send(text) {
               // would only make the final text flicker.
               const stick = atBottom();
               if (!liveBubble) renderMarkdown(add("bubble genie"), data.text);
-              else if (data.text && data.text !== streamed) {
-                liveBubble.replaceChildren();
-                renderMarkdown(liveBubble, data.text);
-              }
+              else typer.flush(data.text);   // never hold the final text back
               follow(stick);
               speak(data.text);
               ambiguousTurns = data.asked_question ? ambiguousTurns + 1 : 0;
@@ -1339,6 +1344,44 @@ async function findLatestOrder() {
   if (!res.ok) return;
   const { orders } = await res.json();
   if (orders.length && orders[0].order_id !== trackedOrder) trackOrder(orders[0].order_id);
+}
+
+/* Gemini does not emit word by word — one chunk can be a whole clause, so
+   a reply arrives in two or three bursts and looks like it appeared at
+   once. The transport really is streaming; this paces the *rendering* of
+   what has arrived so it reads as typing.
+
+   Deliberately adaptive rather than a fixed delay: the drain rate scales
+   with how much is waiting, so a long reply never falls behind the model
+   and the last word still lands when the turn ends. Flushed instantly on
+   `reply`, so the final text is never held back by an animation. */
+function makeTyper(render) {
+  let pending = "";
+  let shown = "";
+  let timer = null;
+
+  const tick = () => {
+    if (!pending) { clearInterval(timer); timer = null; return; }
+    // Catch up when there is a backlog; trickle when there is not.
+    const take = Math.max(2, Math.ceil(pending.length / 10));
+    shown += pending.slice(0, take);
+    pending = pending.slice(take);
+    render(shown);
+  };
+
+  return {
+    push(chunk) {
+      pending += chunk;
+      if (!timer) { tick(); timer = setInterval(tick, 28); }
+    },
+    flush(finalText) {
+      clearInterval(timer); timer = null;
+      pending = "";
+      shown = finalText !== undefined ? finalText : shown + pending;
+      render(shown);
+    },
+    get text() { return shown + pending; },
+  };
 }
 
 /* --- accounts (M1) --------------------------------------------------------
