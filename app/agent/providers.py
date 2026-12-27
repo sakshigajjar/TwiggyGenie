@@ -199,12 +199,13 @@ class GeminiProvider(LLMProvider):
         self.temperature = temperature
         self._client = genai.Client(api_key=api_key)
 
-    async def complete(self, messages: list[Message], tools: list[dict[str, Any]]) -> Completion:
+    def _request(self, messages: list[Message], tools: list[dict[str, Any]]):
+        """Contents and config, shared by the buffered and streaming paths so
+        the two can never drift apart."""
         from google.genai import types
 
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         contents = _to_gemini_contents(messages)
-
         declarations = [
             types.FunctionDeclaration(
                 name=t["name"],
@@ -218,6 +219,10 @@ class GeminiProvider(LLMProvider):
             temperature=self.temperature,
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
         )
+        return contents, config
+
+    async def complete(self, messages: list[Message], tools: list[dict[str, Any]]) -> Completion:
+        contents, config = self._request(messages, tools)
 
         response = await with_retries(
             lambda: self._client.aio.models.generate_content(
