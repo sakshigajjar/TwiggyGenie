@@ -72,47 +72,47 @@ cold.
 
 ```mermaid
 sequenceDiagram
-    participant U as Caller
-    participant T as MCP tool
-    participant G as Guardrails
-    participant S as Services
-    participant D as Postgres
+    participant Caller
+    participant Tool as MCP tool
+    participant Guardrails
+    participant Services
+    participant Postgres
 
-    U->>T: search_restaurants(cuisine, max_eta, spice_min)
-    T->>S: resolve user from bearer token
-    S->>D: SELECT token by sha256(token)
-    S->>D: restaurants + dishes, filtered
-    S->>S: ETA = prep + haversine/18 km/h + 5 min handoff
-    T-->>U: results, descriptions wrapped as untrusted
+    Caller->>Tool: search_restaurants(cuisine, max_eta, spice_min)
+    Tool->>Services: resolve user from bearer token
+    Services->>Postgres: SELECT token by sha256(token)
+    Services->>Postgres: restaurants + dishes, filtered
+    Services->>Services: ETA = prep + haversine/18 km/h + 5 min handoff
+    Tool-->>Caller: results, descriptions wrapped as untrusted
 
-    U->>T: add_to_cart(dish_id, qty, mode="add")
-    T->>G: check_add(user, dish, cart)
-    Note over G: G1 allergen · G2 diet<br/>G5 closed · G6 one restaurant
-    G-->>T: Verdict(allowed) or refusal
-    T->>D: upsert cart_item (snapshot price + name)
-    T-->>U: cart
+    Caller->>Tool: add_to_cart(dish_id, qty, mode="add")
+    Tool->>Guardrails: check_add(user, dish, cart)
+    Note over Guardrails: G1 allergen · G2 diet<br/>G5 closed · G6 one restaurant
+    Guardrails-->>Tool: Verdict(allowed) or refusal
+    Tool->>Postgres: upsert cart_item (snapshot price + name)
+    Tool-->>Caller: cart
 
-    U->>T: preview_order()
-    T->>G: re-run G1/G2/G5/G6 on the whole cart
-    T->>G: G3 — subtotal over Rs 2000?
-    T->>D: INSERT budget_acknowledgements (refused_at)
-    G-->>T: BUDGET_EXCEEDED, requires_reconfirm
-    U->>T: preview_order(acknowledge_budget=true)
-    Note over D: honoured only if it matches a refusal<br/>the server itself recorded
-    T->>D: INSERT order_confirmations<br/>(cart_fingerprint, expires_at, requires_high_value_confirm)
-    T-->>U: confirmation_id + cart + delivery_fee + total + ETA
+    Caller->>Tool: preview_order()
+    Tool->>Guardrails: re-run G1/G2/G5/G6 on the whole cart
+    Tool->>Guardrails: G3 — subtotal over Rs 2000?
+    Tool->>Postgres: INSERT budget_acknowledgements (refused_at)
+    Guardrails-->>Tool: BUDGET_EXCEEDED, requires_reconfirm
+    Caller->>Tool: preview_order(acknowledge_budget=true)
+    Note over Postgres: honoured only if it matches a refusal<br/>the server itself recorded
+    Tool->>Postgres: INSERT order_confirmations<br/>(cart_fingerprint, expires_at, requires_high_value_confirm)
+    Tool-->>Caller: confirmation_id + cart + delivery_fee + total + ETA
 
-    U->>T: place_order(confirmation_id)
-    T->>D: SELECT the confirmation — peek, do not spend
-    T->>S: G10 — fingerprint still matches the cart?
-    T->>G: G3 — over Rs 2000 and not acknowledged?
-    Note over T: both refuse with the ticket INTACT.<br/>A fixable refusal must not burn it.
-    T->>D: UPDATE ... SET consumed_at = now()<br/>WHERE id AND user_id AND consumed_at IS NULL<br/>AND expires_at > now() RETURNING ...
-    Note over D: zero rows = refuse.<br/>Validity and consumption are one statement.
-    T->>G: re-run G1/G2/G5 — the profile may have changed
-    Note over T: this one refuses with the ticket SPENT:<br/>the cart is unsafe, so re-previewing is the only way on
-    T->>D: INSERT order + order_items + order_events(PLACED), clear cart
-    T-->>U: order_id, ETA, total
+    Caller->>Tool: place_order(confirmation_id)
+    Tool->>Postgres: SELECT the confirmation — peek, do not spend
+    Tool->>Services: G10 — fingerprint still matches the cart?
+    Tool->>Guardrails: G3 — over Rs 2000 and not acknowledged?
+    Note over Tool: both refuse with the ticket INTACT.<br/>A fixable refusal must not burn it.
+    Tool->>Postgres: UPDATE ... SET consumed_at = now()<br/>WHERE id AND user_id AND consumed_at IS NULL<br/>AND expires_at > now() RETURNING ...
+    Note over Postgres: zero rows = refuse.<br/>Validity and consumption are one statement.
+    Tool->>Guardrails: re-run G1/G2/G5 — the profile may have changed
+    Note over Tool: this one refuses with the ticket SPENT:<br/>the cart is unsafe, so re-previewing is the only way on
+    Tool->>Postgres: INSERT order + order_items + order_events(PLACED), clear cart
+    Tool-->>Caller: order_id, ETA, total
 ```
 
 Three things in that trace are deliberate and will be asked about:
