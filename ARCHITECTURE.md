@@ -141,6 +141,8 @@ erDiagram
     orders ||--o{ order_items : "contains"
     orders ||--o{ order_events : "transitions through"
     order_confirmations ||--|| orders : "authorises exactly one"
+    users ||--o{ budget_acknowledgements : "is recorded against"
+    carts ||--o{ cart_shares : "can be shared"
 ```
 
 | table | why it looks like it does |
@@ -153,6 +155,8 @@ erDiagram
 | `order_confirmations` | the subject of §4. |
 | `orders`, `order_items` | fully denormalised line items — an order records what was *agreed*, and must still read correctly after a reprice. `UNIQUE(confirmation_id)`. |
 | `order_events` | `PK (order_id, status)`. The materialised lifecycle, §7. |
+| `budget_acknowledgements` | What makes the Rs 2,000 gate a two-call protocol instead of a flag the model can assert. The server records its own refusal; an acknowledgement is only honoured if it matches one — same user, same cart fingerprint, unexpired, unspent. Added after an eval run set `acknowledge_budget=True` on the *first* preview and ordered Rs 2,860. |
+| `cart_shares` | A group link: `code` -> cart, plus `closed_at`. Guests add; the host orders. The host's profile governs every addition, because the food arrives at the host's address (D18). |
 
 Money is whole-rupee integers throughout. Every price in the dataset is an
 integer, so paise would be a conversion at every boundary for a fraction that
@@ -443,6 +447,32 @@ shows a preview. Guessing is safe there precisely because of §4 and §5: a
 wrong assumption cannot break the diet or allergens, and cannot become an
 order without an explicit yes.
 
+**A "yes" cannot rebuild the order it is confirming** (D20). On an
+affirmative turn with a live confirmation, the cart tools are blocked at
+dispatch and the confirmation id is handed over directly; `place_order` is
+never blocked. This exists because of a real order: a preview of one dish at
+Rs 272 was answered "YES" and the agent re-searched, re-added — `add_to_cart`
+defaults to `mode="add"` — re-previewed and placed **2x for Rs 544**. Every
+component was correct, including the fingerprint, which honestly bound the
+*new* cart. The gap was the one §4 structurally cannot see: between the
+preview the human read and the preview the agent later minted.
+
+**Three gates, one lesson.** `extract_budget` exists because asking the model
+to pass `max_subtotal` was not enough; `looks_hinglish` because asking it to
+mirror the user's language was not enough; the confirm lock because asking it
+to just place the order would not be enough either. A prompt is a hint; a
+function is a guarantee.
+
+**Streaming is real, which it was not at first.** `stream_turn` used to await
+the whole turn and then replay the trace — SSE transport, correct event
+names, and nothing actually arriving early. `run_turn` now takes an optional
+`on_tool` callback and the generator drains a queue while the turn runs, so
+the docket fills at the pace the agent works. Closing the stream cancels the
+task, so a browser that navigates away stops burning model calls. The reply
+text is deliberately *not* token-streamed: the model is silent until the end
+of a multi-step tool loop, so a typewriter effect would animate the least
+interesting part.
+
 Genie reaches the tools over FastMCP's **in-memory transport** — the same
 tool objects and schemas an external client gets, with no network hop. With
 no HTTP request there is no Authorization header, so identity comes from a
@@ -467,6 +497,75 @@ Reported separately: task success rate, **constraint violations** (always its
 own headline — a violation is never offset by a higher success rate), average
 tool calls, p50/p95 latency, and cost. All 40 intents run, and failures are
 published rather than trimmed.
+
+**An eval you can tune is not an eval**, so three things are structural:
+
+- The harness **cannot write the README**. `scripts/insert_eval_table.py` is
+  a separate step taking an explicit run directory. If the harness could edit
+  the README, "re-run until the number looks good" is one line away.
+- `app/agent/limits.py` holds each provider's per-minute *and* per-day
+  ceilings as data, every entry carrying the source of its numbers. Unknown
+  models default to pessimistic.
+- `evals/budget.py` is a daily ledger keyed by provider, model and
+  **credential fingerprint**, dated in the provider's own reset timezone. A
+  run that cannot finish is refused before it spends anything. This exists
+  because four individually reasonable runs once emptied a day's quota
+  between them — including the key the live demo needs.
+
+A **daily** 429 stops a run and keeps what was measured; a **per-minute** 429
+does not, because backoff clears it in under a minute. Treating them alike
+once aborted a ten-intent run after one intent on a perfectly usable key.
+
+Latency is reported gross **and net of our own rate limiting** (`paced_ms`),
+because our pacing policy is not the system's latency.
+
+---
+
+## 9b. What the agent is given, and why none of it is trusted
+
+Three blocks are assembled into the agent's context each turn, and all three
+are phrased as **facts rather than instructions**, because an agent told to
+"always mention X" will mention X while you are trying to track an order.
+
+| block | source | the point |
+|---|---|---|
+| profile | `users` row | stated once so the model stops guessing at it |
+| past orders (G2) | `services/preferences.py` | delivered orders only; a cancelled one is not a preference. Each favourite is **re-checked against today's profile**, so a dish someone ordered before they developed an allergy comes back flagged `NOT SAFE NOW` with the reason, rather than silently vanishing |
+| time and weather | `services/suggestions.py` | Indian meal windows (16:00-19:00 is its own window; dinner runs to 23:00) plus a live Open-Meteo call |
+
+None of it can loosen a rule. A favourite is re-ordered through
+`add_to_cart` like anything else, so the guardrails run again.
+
+**The weather is never load-bearing.** `fetch_weather` returns
+`Weather | None`, and `None` is a first-class answer rather than an error
+path: timeout, 500, unknown city and malformed JSON all return it, and every
+caller copes. An app that could not take an order because a forecast was slow
+would be worse than one that never mentioned the weather. Open-Meteo was
+chosen because it needs **no API key** — a weather nicety is not worth a
+credential in the repo (D19).
+
+---
+
+## 9c. Group orders `BUILT` — D18
+
+A host mints a code for their cart; friends open `/?group=<code>` and add
+dishes with no token of their own. Holding the link *is* the credential,
+which is the whole point of sharing it.
+
+The question a shared cart raises is **whose rules apply to a dish a friend
+adds**, and the answer is the host's, always. `POST /api/group/{code}/items`
+calls exactly the same `cart_service.add_to_cart` the host's own route calls,
+with the host's `User` row. A guest gets no privilege the host would not have,
+so a friend cannot add peanuts to a peanut-allergic host's cart.
+
+Guests get two verbs — view and add. Preview, place and cancel stay behind
+the host's bearer token. `place_order` closes any open share, because a link
+pasted into a group chat outlives the meal.
+
+`GET /api/group/{code}/menu` is `safe_only`. That is courtesy, not the
+guarantee: it keeps the common path refusal-free and avoids leaking which
+allergen the host has. The guarantee is still the refusal inside
+`add_to_cart`, which fires for anyone who posts a dish id by hand.
 
 ---
 
@@ -526,3 +625,16 @@ there.
   and the match is confirmed with the user before ordering.
 - Budget checks use the subtotal, not the total (§6). Measured, deliberate, and
   the fee is always displayed.
+- The published eval table is `--local` transport (in-process over ASGI).
+  Same agent, tools, guardrails and database; only the HTTP hop differs. Eval
+  runs are kept off the deployed key so they cannot spend the quota the live
+  demo needs.
+- The rate limiter is **per-process**. Each serverless instance has its own,
+  so it paces rather than coordinating. It is not a distributed limiter.
+- G3 is partial: `order_events` and the lazy materialiser exist, but the UI
+  polls rather than being pushed to.
+- The weather cache is the one dictionary that survives between requests. The
+  zero-in-memory-state rule is about state whose *loss changes an answer*;
+  losing this costs one HTTP call.
+- A single LLM provider is a single point of failure for the agent. The MCP
+  server, REST API and guardrails do not call a model and are unaffected.
